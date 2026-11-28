@@ -1,5 +1,6 @@
 export const TRIAL_PASS_PATH = "/trial-pass";
 export const TRIAL_PASS_SUCCESS_PATH = "/trial-pass/success";
+export const TRIAL_PASS_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const inr = new Intl.NumberFormat("en-IN", {
   style: "currency",

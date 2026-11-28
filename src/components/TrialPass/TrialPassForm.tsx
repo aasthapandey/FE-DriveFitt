@@ -4,7 +4,13 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { formatTrialDate, formatTrialPrice, TRIAL_PASS_SUCCESS_PATH, type TrialPassBooking } from "@/config/trialPass";
+import {
+  formatTrialDate,
+  formatTrialPrice,
+  TRIAL_PASS_EMAIL_PATTERN,
+  TRIAL_PASS_SUCCESS_PATH,
+  type TrialPassBooking,
+} from "@/config/trialPass";
 import { RazorpayHostedCheckout } from "@/lib/razorpayHostedCheckout";
 import { BookingRequestError, bookingRequest, storedBooking } from "@/lib/trialPassClient";
 
@@ -13,6 +19,7 @@ const fieldClass =
   "min-h-10 w-full min-w-0 rounded-lg border border-[#333333] bg-white px-4 py-1.5 text-base text-[#0D0D0D] outline-none transition-colors placeholder:text-[#8A8A8A] focus:border-[#00DBDC] focus:ring-1 focus:ring-[#00DBDC] md:py-2";
 const buttonClass =
   "w-full rounded-lg border border-transparent bg-[#00DBDC] px-5 py-[10px] text-sm font-medium text-black transition-all duration-200 enabled:hover:border-[#00DBDC] enabled:hover:bg-transparent enabled:hover:text-[#00DBDC] disabled:cursor-not-allowed disabled:opacity-50";
+const nonBlankPattern = String.raw`.*\S.*`;
 
 function RequiredLabel({ text }: { text: string }) {
   return (
@@ -84,6 +91,8 @@ export default function TrialPassForm({
   const [booking, setBooking] = useState<TrialPassBooking | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [formValid, setFormValid] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const requestInFlight = useRef(false);
   const bookingId = useRef("");
 
@@ -92,6 +101,15 @@ export default function TrialPassForm({
       router.replace(TRIAL_PASS_SUCCESS_PATH);
     }
   }, [booking, router]);
+
+  useEffect(() => {
+    if (!busy) setFormValid(formRef.current?.matches(":valid") ?? false);
+  }, [booking, busy, firstDate, lastDate, latestBirthDate]);
+
+  function handleFormChange(event: FormEvent<HTMLFormElement>) {
+    bookingId.current = "";
+    setFormValid(event.currentTarget.matches(":valid"));
+  }
 
   async function openCheckout(current: TrialPassBooking, prefill: { name: string; email: string; contact: string }) {
     if (!current.checkout) throw new Error("Checkout is unavailable.");
@@ -139,7 +157,7 @@ export default function TrialPassForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (requestInFlight.current || !offer) return;
+    if (requestInFlight.current || !offer || !event.currentTarget.reportValidity()) return;
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     requestInFlight.current = true;
     setBusy(true);
@@ -254,15 +272,15 @@ export default function TrialPassForm({
         </div>
       ) : (
         <>
-          <form onSubmit={submit} onChange={() => { bookingId.current = ""; }} className="mt-5 flex flex-col gap-4 md:mt-7 md:gap-6">
+          <form ref={formRef} onSubmit={submit} onChange={handleFormChange} className="mt-5 flex flex-col gap-4 md:mt-7 md:gap-6">
             <fieldset disabled={busy} className="grid min-w-0 gap-4 md:grid-cols-2 md:gap-6">
               <label className={labelClass}>
                 <RequiredLabel text="First name" />
-                <input name="firstName" autoComplete="given-name" placeholder="Enter your first name" maxLength={80} required className={fieldClass} />
+                <input name="firstName" autoComplete="given-name" placeholder="Enter your first name" pattern={nonBlankPattern} maxLength={80} required className={fieldClass} />
               </label>
               <label className={labelClass}>
                 <RequiredLabel text="Last name" />
-                <input name="lastName" autoComplete="family-name" placeholder="Enter your last name" maxLength={80} required className={fieldClass} />
+                <input name="lastName" autoComplete="family-name" placeholder="Enter your last name" pattern={nonBlankPattern} maxLength={80} required className={fieldClass} />
               </label>
               <label className={labelClass}>
                 <RequiredLabel text="Phone number" />
@@ -273,9 +291,9 @@ export default function TrialPassForm({
               </label>
               <label className={labelClass}>
                 <RequiredLabel text="Email address" />
-                <input type="email" name="email" autoComplete="email" placeholder="Enter your email" maxLength={254} required className={fieldClass} />
+                <input type="email" name="email" autoComplete="email" placeholder="Enter your email" pattern={TRIAL_PASS_EMAIL_PATTERN.source} maxLength={254} required className={fieldClass} />
               </label>
-              <TrialDateField label="Date of birth" name="dateOfBirth" max={latestBirthDate} autoComplete="bday" />
+              <TrialDateField label="Date of birth" name="dateOfBirth" min="1000-01-01" max={latestBirthDate} autoComplete="bday" />
               <TrialDateField label="Preferred trial date" name="trialDate" min={firstDate} max={lastDate} />
             </fieldset>
             <p className="text-sm text-white/65">
@@ -289,7 +307,7 @@ export default function TrialPassForm({
                 The trial pass is temporarily unavailable. <button type="button" onClick={() => router.refresh()} className="text-[#00DBDC] underline">Check again</button>
               </p>
             )}
-            <button type="submit" disabled={busy || !offer} className={buttonClass}>
+            <button type="submit" disabled={busy || !offer || !formValid} className={buttonClass}>
               {busy ? "Preparing checkout…" : "Confirm & Pay"}
             </button>
           </form>

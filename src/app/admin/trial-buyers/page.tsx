@@ -30,6 +30,7 @@ interface Buyer {
   lastName: string;
   email: string;
   phone: string;
+  dateOfBirth: string | null;
   trialDate: string;
   paidAt: string;
   amountPaise: number;
@@ -121,6 +122,7 @@ export default async function TrialBuyersPage({
     // mysql2 binds JS numbers as DOUBLE, which some MySQL versions reject in LIMIT/OFFSET.
     buyers = await executeQuery<Buyer[]>(
       `SELECT id, first_name AS firstName, last_name AS lastName, email, phone,
+              DATE_FORMAT(date_of_birth, '%Y-%m-%d') AS dateOfBirth,
               DATE_FORMAT(trial_date, '%Y-%m-%d') AS trialDate,
               DATE_FORMAT(paid_at, '%Y-%m-%dT%H:%i:%sZ') AS paidAt,
               amount_paise AS amountPaise, razorpay_payment_id AS paymentId
@@ -186,10 +188,10 @@ export default async function TrialBuyersPage({
         ) : (
           <section className="overflow-hidden rounded-xl border border-white/10 bg-[#151515]">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[860px] border-collapse text-left text-sm">
+              <table className="w-full min-w-[980px] border-collapse text-left text-sm">
                 <thead className="border-b border-white/10 bg-white/[0.03] text-xs uppercase tracking-wide text-[#8A8A8A]">
                   <tr>
-                    {["Buyer", "Contact", "Trial date", "Paid at (IST)", "Amount paid", "References"].map((label) => (
+                    {["Buyer", "Contact", "Date of birth", "Trial date", "Paid at (IST)", "Amount paid", "References"].map((label) => (
                       <th key={label} scope="col" className="px-4 py-3 font-medium">{label}</th>
                     ))}
                   </tr>
@@ -202,6 +204,7 @@ export default async function TrialBuyersPage({
                         <a href={`tel:${buyer.phone}`} className="text-[#00DBDC] hover:underline">{buyer.phone}</a>
                         <p className="mt-1 break-all text-xs text-white/70">{buyer.email}</p>
                       </td>
+                      <td className="whitespace-nowrap px-4 py-4">{buyer.dateOfBirth ? formatTrialDate(buyer.dateOfBirth) : "—"}</td>
                       <td className="whitespace-nowrap px-4 py-4">{formatTrialDate(buyer.trialDate)}</td>
                       <td className="whitespace-nowrap px-4 py-4 text-white/70">{dateTime.format(new Date(buyer.paidAt))}</td>
                       <td className="whitespace-nowrap px-4 py-4">{formatTrialPrice(buyer.amountPaise)}</td>
@@ -211,7 +214,7 @@ export default async function TrialBuyersPage({
                       </td>
                     </tr>
                   )) : (
-                    <tr><td colSpan={6} className="px-4 py-12 text-center text-[#8A8A8A]">No paid trial bookings found.</td></tr>
+                    <tr><td colSpan={7} className="px-4 py-12 text-center text-[#8A8A8A]">No paid trial bookings found.</td></tr>
                   )}
                 </tbody>
               </table>

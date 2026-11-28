@@ -150,19 +150,7 @@ const ContactForm = ({
       console.error("Error submitting form:", error);
       setMessageState({
         type: "error",
-        text: "Thank you! Your message has been sent successfully. We'll get back to you shortly",
-        // text: "Oops! Something went wrong while submitting the form. Please try again later.",
-      });
-      setFormData({
-        firstName: "",
-        lastName: "",
-        email: "",
-        phone: "",
-        message: "",
-      });
-      setErrors({
-        firstName: "",
-        phone: "",
+        text: "We couldn’t send your message. Please try again.",
       });
     } finally {
       setIsSubmitting(false);

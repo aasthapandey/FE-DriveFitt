@@ -4,56 +4,48 @@ import { ContactUsFormData } from "@/types/database";
 import { sendContactFormEmail } from "@/utils/brevo";
 
 export async function POST(request: NextRequest) {
+  const input: Partial<ContactUsFormData> | null = await request.json().catch(() => null);
+  const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  const body: ContactUsFormData = {
+    first_name: text(input?.first_name),
+    last_name: text(input?.last_name),
+    email: text(input?.email),
+    phone: text(input?.phone),
+    message: text(input?.message),
+  };
+
+  if (!body.first_name) {
+    return NextResponse.json({ error: "Enter your first name." }, { status: 400 });
+  }
+
   try {
-    const body: ContactUsFormData = await request.json();
-    try {
-      const query = `
-            INSERT INTO contact_us (first_name, last_name, email, phone, message)
-            VALUES (?, ?, ?, ?, ?)
-          `;
-
-      const params = [
-        body.first_name || null,
-        body.last_name || null,
-        body.email || null,
-        body.phone || null,
-        body.message || null,
-      ];
-
-      await executeQuery(query, params);
-      console.log("Contact form database record created successfully");
-    } catch (dbError) {
-      console.error("Contact form database error:", dbError);
-    }
-
-    try {
-      // Add timeout wrapper for email sending
-      const emailPromise = sendContactFormEmail(body);
-      const timeoutPromise = new Promise((_, reject) =>
-        setTimeout(() => reject(new Error("Email sending timeout")), 25000)
-      );
-
-      await Promise.race([emailPromise, timeoutPromise]);
-      console.log("Contact form email sent successfully");
-    } catch (emailError) {
-      console.error(
-        "Error sending contact form email notification:",
-        emailError
-      );
-    }
-
-    // Return success immediately
-    const response = NextResponse.json(
-      { success: true, message: "Contact form submitted successfully" },
-      { status: 201 }
+    await executeQuery(
+      `INSERT INTO contact_us (first_name, last_name, email, phone, message)
+       VALUES (?, ?, ?, ?, ?)`,
+      [body.first_name, body.last_name, body.email, body.phone || null, body.message],
     );
-
-    return response;
   } catch (error) {
-    console.error("Error processing contact form:", error);
+    console.error("Contact form could not be saved", { code: (error as { code?: string })?.code });
     return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 }
+      { error: "We couldn’t save your message. Please try again." },
+      { status: 503 },
     );
   }
+
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeoutPromise = new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error("Email sending timeout")), 25000);
+    });
+    await Promise.race([sendContactFormEmail(body), timeoutPromise]);
+  } catch {
+    console.error("Contact form email notification failed");
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  return NextResponse.json(
+    { success: true, message: "Contact form submitted successfully" },
+    { status: 201 },
+  );
 }

@@ -163,11 +163,12 @@ export async function sendContactFormEmail(formData: ContactUsFormData) {
     { email: process.env.NOTIFICATION_EMAIL || "your-email@example.com" },
   ];
 
-  // Set reply-to as the user's email
-  sendSmtpEmail.replyTo = {
-    email: formData.email,
-    name: `${formData.first_name} ${formData.last_name || ""}`,
-  };
+  if (formData.email) {
+    sendSmtpEmail.replyTo = {
+      email: formData.email,
+      name: `${formData.first_name} ${formData.last_name || ""}`.trim(),
+    };
+  }
 
   try {
     const response = await retryApiCall(() =>

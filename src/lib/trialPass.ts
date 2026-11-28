@@ -1,6 +1,6 @@
 import { getConnection } from "@/lib/database";
 import { getRazorpayInstance } from "@/lib/razorpay";
-import { getTrialDateWindow, type TrialPassBooking } from "@/config/trialPass";
+import { getTrialDateWindow, TRIAL_PASS_EMAIL_PATTERN, type TrialPassBooking } from "@/config/trialPass";
 import {
   getTrialPassOffer,
   TRIAL_PASS_SERVICE_ID,
@@ -109,7 +109,7 @@ export async function createTrialBooking(id: string, body: Input) {
     throw new TrialPassError("Enter your first and last name.");
   }
   if (!/^[6-9]\d{9}$/.test(phone)) throw new TrialPassError("Enter a valid Indian mobile number.");
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (email.length > 254 || !TRIAL_PASS_EMAIL_PATTERN.test(email)) {
     throw new TrialPassError("Enter a valid email address.");
   }
   if (!isDate(dateOfBirth) || dateOfBirth >= today) {
