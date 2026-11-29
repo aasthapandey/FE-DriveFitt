@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { sendMembershipSuccessEmail } from "@/utils/brevo";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
+  if (process.env.NODE_ENV !== "development") {
+    return NextResponse.json({ error: "Not found." }, { status: 404 });
+  }
+
   try {
     console.log(
       "🧪 Testing payment verification context - simulating exact flow..."

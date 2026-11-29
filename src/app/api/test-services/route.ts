@@ -23,7 +23,13 @@ interface ServiceResults {
   };
 }
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
+  if (process.env.NODE_ENV !== "development") {
+    return NextResponse.json({ error: "Not found." }, { status: 404 });
+  }
+
   try {
     console.log("🧪 Testing services endpoint called");
 
