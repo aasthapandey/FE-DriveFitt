@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { ResultSetHeader } from "mysql2";
 import { executeQuery } from "@/lib/database";
 import { FranchiseFormData } from "@/types/database";
 import { sendFranchiseFormEmail } from "@/utils/brevo";
@@ -6,6 +7,7 @@ import { sendFranchiseFormEmail } from "@/utils/brevo";
 export async function POST(request: NextRequest) {
   try {
     const body: FranchiseFormData = await request.json();
+    let submissionId: number | undefined;
 
     try {
       const query = `
@@ -31,7 +33,8 @@ export async function POST(request: NextRequest) {
         body.why_franchise || null,
       ];
 
-      await executeQuery(query, params);
+      const result = await executeQuery<ResultSetHeader>(query, params);
+      submissionId = result.insertId;
       console.log("Franchise inquiry database record created successfully");
     } catch (dbError) {
       console.error("Franchise inquiry database error:", dbError);
@@ -39,7 +42,7 @@ export async function POST(request: NextRequest) {
 
     try {
       // Add timeout wrapper for email sending
-      const emailPromise = sendFranchiseFormEmail(body);
+      const emailPromise = sendFranchiseFormEmail(body, submissionId);
       const timeoutPromise = new Promise((_, reject) =>
         setTimeout(() => reject(new Error("Email sending timeout")), 25000)
       );

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { ResultSetHeader } from "mysql2";
 import { executeQuery } from "@/lib/database";
 import { sendLeadGenFormEmail } from "@/utils/brevo";
 
@@ -22,6 +23,7 @@ interface LeadGenFormData {
 export async function POST(request: NextRequest) {
   try {
     const body: LeadGenFormData = await request.json();
+    let submissionId: number | undefined;
     try {
       const query = `
             INSERT INTO lead_generation (
@@ -47,7 +49,8 @@ export async function POST(request: NextRequest) {
         body.interests.groupClasses || 0,
       ];
 
-      await executeQuery(query, params);
+      const result = await executeQuery<ResultSetHeader>(query, params);
+      submissionId = result.insertId;
       console.log("Lead generation database record created successfully");
     } catch (dbError) {
       console.error("Lead generation database error:", dbError);
@@ -55,7 +58,7 @@ export async function POST(request: NextRequest) {
 
     try {
       // Add timeout wrapper for email sending
-      const emailPromise = sendLeadGenFormEmail(body);
+      const emailPromise = sendLeadGenFormEmail(body, submissionId);
       const timeoutPromise = new Promise((_, reject) =>
         setTimeout(() => reject(new Error("Email sending timeout")), 25000)
       );

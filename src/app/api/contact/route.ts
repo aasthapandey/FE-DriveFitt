@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { ResultSetHeader } from "mysql2";
 import { executeQuery } from "@/lib/database";
 import { ContactUsFormData } from "@/types/database";
 import { sendContactFormEmail } from "@/utils/brevo";
@@ -18,12 +19,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Enter your first name." }, { status: 400 });
   }
 
+  let submissionId: number;
   try {
-    await executeQuery(
+    const result = await executeQuery<ResultSetHeader>(
       `INSERT INTO contact_us (first_name, last_name, email, phone, message)
        VALUES (?, ?, ?, ?, ?)`,
       [body.first_name, body.last_name, body.email, body.phone || null, body.message],
     );
+    submissionId = result.insertId;
   } catch (error) {
     console.error("Contact form could not be saved", { code: (error as { code?: string })?.code });
     return NextResponse.json(
@@ -37,7 +40,7 @@ export async function POST(request: NextRequest) {
     const timeoutPromise = new Promise((_, reject) => {
       timeout = setTimeout(() => reject(new Error("Email sending timeout")), 25000);
     });
-    await Promise.race([sendContactFormEmail(body), timeoutPromise]);
+    await Promise.race([sendContactFormEmail(body, submissionId), timeoutPromise]);
   } catch {
     console.error("Contact form email notification failed");
   } finally {

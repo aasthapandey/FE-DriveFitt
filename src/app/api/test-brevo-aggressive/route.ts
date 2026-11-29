@@ -82,7 +82,8 @@ export async function GET() {
           orderId: 999,
           paymentId: 999,
         },
-        testEmailBuffer
+        testEmailBuffer,
+        "/api/test-brevo-aggressive",
       );
 
       // Add our own timeout wrapper to see what happens

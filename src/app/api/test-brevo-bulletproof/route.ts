@@ -144,7 +144,8 @@ export async function GET() {
           orderId: 999,
           paymentId: 999,
         },
-        testEmailBuffer
+        testEmailBuffer,
+        "/api/test-brevo-bulletproof",
       );
 
       // RACE ALL THE TIMEOUTS

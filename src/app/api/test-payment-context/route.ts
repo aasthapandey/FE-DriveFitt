@@ -98,7 +98,7 @@ export async function GET() {
       console.log(
         "🚀 Calling sendMembershipSuccessEmail in payment context..."
       );
-      await sendMembershipSuccessEmail(userData, membershipData, invoiceBuffer);
+      await sendMembershipSuccessEmail(userData, membershipData, invoiceBuffer, "/api/test-payment-context");
 
       const endTime = Date.now();
       const duration = endTime - startTime;

@@ -90,7 +90,8 @@ export async function GET() {
           orderId: 999,
           paymentId: 999,
         },
-        testEmailBuffer
+        testEmailBuffer,
+        "/api/test-brevo",
       );
 
       const endTime = Date.now();

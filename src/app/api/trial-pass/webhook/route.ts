@@ -22,7 +22,7 @@ export async function POST(request: Request) {
       }
       if (payment.status === "captured" && payment.currency === "INR") {
         await recordTrialPayment(payment);
-        const sent = await deliverTrialPassReceipt(payment.id);
+        const sent = await deliverTrialPassReceipt(payment.id, "/api/trial-pass/webhook");
         if (!sent) return NextResponse.json({ message: "Receipt delivery is in progress." }, { status: 503 });
       }
     }

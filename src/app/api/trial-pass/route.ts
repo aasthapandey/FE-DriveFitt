@@ -15,9 +15,9 @@ import {
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
-function respondWithBooking(booking: TrialPassBooking) {
+function respondWithBooking(booking: TrialPassBooking, action: "create" | "status" | "verify") {
   if (booking.state === "paid" && booking.paymentId) {
-    waitUntil(deliverTrialPassReceipt(booking.paymentId).catch(() => {
+    waitUntil(deliverTrialPassReceipt(booking.paymentId, `/api/trial-pass#${action}`).catch(() => {
       console.error("Trial pass receipt delivery failed after checkout confirmation");
     }));
   }
@@ -35,9 +35,9 @@ export async function POST(request: Request) {
     const id = readBookingId(input);
     switch (input.action) {
       case "create":
-        return respondWithBooking(await createTrialBooking(id, input));
+        return respondWithBooking(await createTrialBooking(id, input), input.action);
       case "status":
-        return respondWithBooking(await getTrialBookingStatus(id));
+        return respondWithBooking(await getTrialBookingStatus(id), input.action);
       case "verify": {
         const paymentId = inputText(input, "paymentId");
         const signature = inputText(input, "signature");
@@ -50,7 +50,7 @@ export async function POST(request: Request) {
           throw new TrialPassError("Payment could not be verified.");
         }
         const payment = await getRazorpayInstance().payments.fetch(paymentId);
-        return respondWithBooking(await getTrialBookingStatus(id, payment));
+        return respondWithBooking(await getTrialBookingStatus(id, payment), input.action);
       }
       default:
         throw new TrialPassError("Invalid request.");

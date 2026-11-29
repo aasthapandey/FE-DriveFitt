@@ -1,5 +1,7 @@
 import * as SibApiV3Sdk from "@getbrevo/brevo";
+import { randomUUID } from "node:crypto";
 import { ContactUsFormData, FranchiseFormData } from "@/types/database";
+import { sendWithEmailLog, type EmailDeliveryDetails } from "@/lib/emailDeliveryLog";
 import https from "https";
 import http from "http";
 import fs from "fs";
@@ -120,12 +122,42 @@ interface LeadGenFormData {
   };
 }
 
+function sendBrevoEmail(
+  message: SibApiV3Sdk.SendSmtpEmail,
+  details: Pick<EmailDeliveryDetails, "type" | "trigger" | "reference">,
+) {
+  message.headers = { ...message.headers, idempotencyKey: randomUUID() };
+  return retryApiCall(() => sendWithEmailLog({
+    ...details,
+    recipient: message.to?.[0]?.email ?? "",
+    subject: message.subject ?? "",
+  }, async () => {
+    try {
+      const result = await apiInstance.sendTransacEmail(message);
+      return {
+        value: result,
+        messageId: result.body?.messageId ?? result.body?.messageIds?.[0],
+        httpStatus: result.response.statusCode,
+      };
+    } catch (error) {
+      const failure = error as {
+        response?: { statusCode?: number };
+        body?: { code?: string; message?: string };
+      } | null;
+      if (failure?.body?.code === "duplicate_parameter" && /idempotenc/i.test(failure.body.message ?? "")) {
+        return { value: undefined, duplicate: true, httpStatus: failure.response?.statusCode };
+      }
+      throw error;
+    }
+  }));
+}
+
 /**
  * Send a contact form submission email
  * @param formData - The contact form data
  * @returns Promise with the API response
  */
-export async function sendContactFormEmail(formData: ContactUsFormData) {
+export async function sendContactFormEmail(formData: ContactUsFormData, submissionId?: number) {
   const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
 
   // Configure email parameters
@@ -171,9 +203,11 @@ export async function sendContactFormEmail(formData: ContactUsFormData) {
   }
 
   try {
-    const response = await retryApiCall(() =>
-      apiInstance.sendTransacEmail(sendSmtpEmail)
-    );
+    const response = await sendBrevoEmail(sendSmtpEmail, {
+      type: "contact_form",
+      trigger: "/api/contact",
+      reference: submissionId,
+    });
     return response;
   } catch (error) {
     console.error("Error sending email via Brevo::", error);
@@ -186,7 +220,7 @@ export async function sendContactFormEmail(formData: ContactUsFormData) {
  * @param formData - The franchise form data
  * @returns Promise with the API response
  */
-export async function sendFranchiseFormEmail(formData: FranchiseFormData) {
+export async function sendFranchiseFormEmail(formData: FranchiseFormData, submissionId?: number) {
   const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
 
   // Configure email parameters
@@ -242,9 +276,11 @@ export async function sendFranchiseFormEmail(formData: FranchiseFormData) {
   }
 
   try {
-    const response = await retryApiCall(() =>
-      apiInstance.sendTransacEmail(sendSmtpEmail)
-    );
+    const response = await sendBrevoEmail(sendSmtpEmail, {
+      type: "franchise_enquiry",
+      trigger: "/api/franchise",
+      reference: submissionId,
+    });
     return response;
   } catch (error) {
     console.error("Error sending franchise inquiry email via Brevo:", error);
@@ -257,7 +293,7 @@ export async function sendFranchiseFormEmail(formData: FranchiseFormData) {
  * @param formData - The lead generation form data
  * @returns Promise with the API response
  */
-export async function sendLeadGenFormEmail(formData: LeadGenFormData) {
+export async function sendLeadGenFormEmail(formData: LeadGenFormData, submissionId?: number) {
   const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
 
   // Get selected interests
@@ -315,9 +351,11 @@ export async function sendLeadGenFormEmail(formData: LeadGenFormData) {
   ];
 
   try {
-    const response = await retryApiCall(() =>
-      apiInstance.sendTransacEmail(sendSmtpEmail)
-    );
+    const response = await sendBrevoEmail(sendSmtpEmail, {
+      type: "lead_generation",
+      trigger: "/api/lead-gen",
+      reference: submissionId,
+    });
     console.log("Lead generation email sent successfully");
     console.log(response);
     return response;
@@ -350,8 +388,14 @@ export async function sendMembershipSuccessEmail(
     orderId: number;
     paymentId: number;
   },
-  invoiceBuffer: Buffer
+  invoiceBuffer: Buffer,
+  trigger = "/api/payments/verify",
 ) {
+  const diagnostic = membershipData.status === "TEST";
+  if (diagnostic && process.env.NODE_ENV !== "development") {
+    throw new Error("Diagnostic emails are available only in development.");
+  }
+
   // Validate required environment variables
   if (!process.env.BREVO_API_KEY) {
     const error = "BREVO_API_KEY not set - cannot send email";
@@ -527,9 +571,10 @@ export async function sendMembershipSuccessEmail(
     // Log the exact moment before API call
     console.log("📡 About to call Brevo API at:", new Date().toISOString());
 
-    const emailPromise = retryApiCall(() => {
-      console.log("📡 Inside retryApiCall - calling Brevo API...");
-      return apiInstance.sendTransacEmail(sendSmtpEmail);
+    const emailPromise = sendBrevoEmail(sendSmtpEmail, {
+      type: diagnostic ? "diagnostic" : "membership_receipt",
+      trigger,
+      reference: diagnostic ? membershipData.invoiceNumber : membershipData.orderId,
     });
 
     // Race between timeout and email sending with cleanup
