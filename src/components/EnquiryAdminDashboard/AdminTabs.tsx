@@ -3,6 +3,7 @@ import Link from "next/link";
 const tabs = [
   { href: "/admin/enquiries", label: "Enquiry leads" },
   { href: "/admin/contact-submissions", label: "Contact submissions" },
+  { href: "/admin/lead-generation", label: "Lead generation" },
   { href: "/admin/trial-buyers", label: "Trial buyers" },
 ] as const;
 
