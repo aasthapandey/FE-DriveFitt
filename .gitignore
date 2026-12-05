@@ -30,6 +30,21 @@ yarn-error.log*
 .env
 .env.copy
 
+# Private operating docs, migrations, and archived tooling
+/.local-private/
+*.md
+*.sql
+/1netstat
+/test-invoice.pdf
+/public/test-invoice*.pdf
+/src/app/api/test-*/
+/src/app/test-payment-modals/
+/src/app/api/auth/otp-db-operations/
+/src/app/api/payments/init-db/
+/src/app/api/payments/refund/
+/src/lib/whatsappService.ts
+/src/utils/gitConfig.ts
+
 # vercel
 .vercel
 

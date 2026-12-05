@@ -9,6 +9,7 @@ import { authService } from "@/services/authService";
 
 // Initial state
 const initialState: AuthState = {
+  sessionStatus: "idle",
   isAuthenticated: false,
   user: null,
   token: null,
@@ -109,95 +110,39 @@ export const updateProfile = createAsyncThunk(
 
 export const loadUserFromStorage = createAsyncThunk(
   "auth/loadUserFromStorage",
-  async (_, { rejectWithValue, getState }) => {
+  async (_, { rejectWithValue }) => {
     try {
-      const state = getState() as { auth: AuthState };
+      const token = authService.getCurrentToken();
+      if (!token) return null;
 
-      // Prevent multiple simultaneous calls
-      if (state.auth.loading) {
-        console.log("loadUserFromStorage: Already loading, skipping...");
-        return null;
-      }
-
-      // If already authenticated with user data, don't reload
-      if (state.auth.isAuthenticated && state.auth.user) {
-        console.log("loadUserFromStorage: Already authenticated, skipping...");
-        return { token: state.auth.token, user: state.auth.user };
-      }
-
-      const token = sessionStorage.getItem("auth_token");
-      const userData = sessionStorage.getItem("user_data");
-
-      console.log("loadUserFromStorage: token exists:", !!token);
-      console.log("loadUserFromStorage: userData exists:", !!userData);
-
-      if (!token || !userData) {
-        console.log("loadUserFromStorage: No token or user data found");
-        return null;
-      }
-
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 8000);
       try {
-        const storedUser = JSON.parse(userData);
-
-        // First, try to verify the token
-        console.log("loadUserFromStorage: Verifying token...");
-        const isValid = await authService.verifyToken(token);
-        console.log("loadUserFromStorage: Token valid:", isValid);
-
-        if (!isValid) {
-          console.log("loadUserFromStorage: Token invalid, clearing storage");
-          sessionStorage.removeItem("auth_token");
-          sessionStorage.removeItem("user_data");
-          return null;
-        }
-
-        // Token is valid, try to get fresh user data
-        console.log(
-          "loadUserFromStorage: Fetching fresh user data from backend"
-        );
-        try {
-          const freshUserData = await authService.getUserProfile();
-          if (freshUserData) {
-            console.log(
-              "loadUserFromStorage: Fresh user data fetched successfully"
-            );
-            // Update session storage with fresh data
-            sessionStorage.setItem("user_data", JSON.stringify(freshUserData));
-            return { token, user: freshUserData };
-          }
-        } catch (profileError) {
-          console.warn(
-            "loadUserFromStorage: Failed to fetch fresh profile, using stored data:",
-            profileError
-          );
-          // If we can't fetch fresh data but token is valid, use stored data
-          return { token, user: storedUser };
-        }
-
-        // If we reach here, something went wrong
-        console.error(
-          "loadUserFromStorage: Unexpected error in profile fetching"
-        );
-        return null;
-      } catch (parseError) {
-        console.error(
-          "loadUserFromStorage: Error parsing stored user data:",
-          parseError
-        );
-        // Clear corrupted data
+        // The profile endpoint validates the token and returns the current account in one request.
+        const user = await authService.getUserProfile(token, controller.signal);
+        if (authService.getCurrentToken() !== token) return null;
+        sessionStorage.setItem("user_data", JSON.stringify(user));
+        return { token, user };
+      } catch (error) {
+        if (authService.getCurrentToken() !== token) return null;
+        const status = (error as { status?: number })?.status;
+        if (status !== 401 && status !== 403 && status !== 404) throw error;
         sessionStorage.removeItem("auth_token");
         sessionStorage.removeItem("user_data");
         return null;
+      } finally {
+        window.clearTimeout(timeout);
       }
-    } catch (error: unknown) {
-      console.error("loadUserFromStorage: Unexpected error:", error);
-      return rejectWithValue(
-        error instanceof Error
-          ? error.message
-          : "Failed to load user from storage"
-      );
+    } catch {
+      return rejectWithValue("We couldn’t check your sign-in. Please try again.");
     }
-  }
+  },
+  {
+    condition: (_, { getState }) => {
+      const { auth } = getState() as { auth: AuthState };
+      return auth.sessionStatus === "idle" || auth.sessionStatus === "unavailable";
+    },
+  },
 );
 
 // Auth slice
@@ -218,17 +163,6 @@ const authSlice = createSlice({
         sessionStorage.setItem("user_data", JSON.stringify(state.user));
       }
     },
-    restoreFromStorage: (
-      state,
-      action: PayloadAction<{ token: string; user: User }>
-    ) => {
-      state.isAuthenticated = true;
-      state.user = action.payload.user;
-      state.token = action.payload.token;
-      state.loading = false;
-      state.error = null;
-      console.log("Auth slice: State restored from storage manually");
-    },
   },
   extraReducers: (builder) => {
     builder
@@ -240,6 +174,7 @@ const authSlice = createSlice({
       .addCase(loginUser.fulfilled, (state, action) => {
         state.loading = false;
         if (action.payload.success && action.payload.data) {
+          state.sessionStatus = "ready";
           state.isAuthenticated = true;
           state.user = action.payload.data.user;
           state.token = action.payload.data.token;
@@ -268,6 +203,7 @@ const authSlice = createSlice({
       .addCase(registerUser.fulfilled, (state, action) => {
         state.loading = false;
         if (action.payload.success && action.payload.data) {
+          state.sessionStatus = "ready";
           state.isAuthenticated = true;
           state.user = action.payload.data.user;
           state.token = action.payload.data.token;
@@ -312,6 +248,7 @@ const authSlice = createSlice({
 
       // Logout user
       .addCase(logoutUser.fulfilled, (state) => {
+        state.sessionStatus = "ready";
         state.isAuthenticated = false;
         state.user = null;
         state.token = null;
@@ -323,36 +260,18 @@ const authSlice = createSlice({
         sessionStorage.removeItem("user_data");
       })
 
-      // Load user from storage
       .addCase(loadUserFromStorage.pending, (state) => {
-        state.loading = true;
-        state.error = null;
+        state.sessionStatus = "checking";
       })
       .addCase(loadUserFromStorage.fulfilled, (state, action) => {
-        if (action.payload) {
-          state.isAuthenticated = true;
-          state.user = action.payload.user;
-          state.token = action.payload.token;
-          state.loading = false;
-          state.error = null;
-        } else {
-          // Only set isAuthenticated to false if we don't already have a user
-          // This prevents race conditions during token verification
-          if (!state.user) {
-            state.isAuthenticated = false;
-            state.user = null;
-            state.token = null;
-          }
-          state.loading = false;
-          state.error = null;
-        }
+        if (state.sessionStatus !== "checking") return;
+        state.sessionStatus = "ready";
+        state.isAuthenticated = Boolean(action.payload);
+        state.user = action.payload?.user ?? null;
+        state.token = action.payload?.token ?? null;
       })
-      .addCase(loadUserFromStorage.rejected, (state, action) => {
-        state.isAuthenticated = false;
-        state.user = null;
-        state.token = null;
-        state.loading = false;
-        state.error = action.payload as string;
+      .addCase(loadUserFromStorage.rejected, (state) => {
+        if (state.sessionStatus === "checking") state.sessionStatus = "unavailable";
       })
 
       // Update profile (no global loading state)
@@ -392,6 +311,5 @@ const authSlice = createSlice({
   },
 });
 
-export const { clearError, setLoading, updateUser, restoreFromStorage } =
-  authSlice.actions;
+export const { clearError, setLoading, updateUser } = authSlice.actions;
 export default authSlice.reducer;

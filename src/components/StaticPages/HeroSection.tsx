@@ -18,7 +18,7 @@ const HeroSection = ({ data, pageName, isMobile }: HeroSectionProps) => {
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
   const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
 
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isCheckingSession } = useAuth();
 
   const handlePrimaryButtonClick = () => {
     if (isAuthenticated) {
@@ -87,6 +87,7 @@ const HeroSection = ({ data, pageName, isMobile }: HeroSectionProps) => {
               {btnPrimaryText && (
                 <button
                   onClick={handlePrimaryButtonClick}
+                  disabled={isCheckingSession}
                   className={`bg-[#00DBDC] border border-transparent text-[#0D0D0D] px-6 py-3 md:px-14 rounded-[4px] md:rounded-lg font-medium leading-[100%] tracking-[-5%] text-base md:text-lg ${
                     isMobile
                       ? ""

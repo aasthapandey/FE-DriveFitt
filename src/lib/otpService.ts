@@ -38,8 +38,8 @@ class OTPService {
   async generateAndStoreOTP(
     phone: string,
     purpose: OTPPurpose,
+    otp: string = this.generateOTP(),
   ): Promise<{ success: boolean; otpId?: number; otp?: string }> {
-    const otp = this.generateOTP();
     const expiresAt = new Date(
       Date.now() + this.OTP_EXPIRY_MINUTES * 60 * 1000,
     );

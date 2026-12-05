@@ -253,9 +253,11 @@ export async function POST(request: NextRequest) {
     const phone = typeof body.phone === "string" ? body.phone : "";
     if (action === "send_otp") {
       const recordDelivery = await sendEnquiryAdminOtp(phone);
-      waitUntil(recordDelivery());
+      if (recordDelivery) waitUntil(recordDelivery());
       return NextResponse.json(
-        { success: true, message: "OTP sent on WhatsApp." },
+        recordDelivery
+          ? { success: true, message: "OTP sent on WhatsApp." }
+          : { success: true, data: { delivery: "local" } },
         { headers: noStoreHeaders },
       );
     }

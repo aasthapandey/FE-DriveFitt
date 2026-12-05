@@ -24,7 +24,7 @@ const BannerCTA = ({
   } = data;
 
   const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isCheckingSession } = useAuth();
 
   const handleButtonClick = () => {
     if (isAuthenticated) {
@@ -60,6 +60,7 @@ const BannerCTA = ({
               </p>
               <button
                 onClick={() => handleButtonClick()}
+                disabled={isCheckingSession}
                 className={`bg-[#00DBDC] h-[37px] py-3 px-10 font-medium text-sm leading-none tracking-tighter md:h-[52px] md:py-4 text-[#0D0D0D] rounded-[4px] md:rounded-lg mt-4 md:mt-[72px] hover:bg-transparent border border-transparent hover:border-[#00DBDC] hover:text-[#00DBDC] transition-all duration-200`}
               >
                 {btnLabel}

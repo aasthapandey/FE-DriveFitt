@@ -19,7 +19,7 @@ export default function Navbar({ data, isMobile }: Props) {
   const [isScrolled, setIsScrolled] = useState(false);
   const pathname = usePathname();
   const { logo, navLinks, loginModalType } = data;
-  const { isAuthenticated, logout, user } = useAuth();
+  const { isAuthenticated, isCheckingSession, logout, user } = useAuth();
   const router = useRouter();
 
   // Debug: Log authentication state changes
@@ -108,6 +108,7 @@ export default function Navbar({ data, isMobile }: Props) {
             ) : (
               <button
                 onClick={() => setIsLoginModalOpen(true)}
+                disabled={isCheckingSession}
                 className="bg-[#00DBDC] border border-transparent rounded-[4px] md:rounded-lg px-3 md:px-6 py-2 text-[#0D0D0D] font-medium text-xs md:text-sm transition-all duration-200"
               >
                 Sign in
@@ -223,6 +224,7 @@ export default function Navbar({ data, isMobile }: Props) {
                       setIsLoginModalOpen(true);
                       setIsMenuOpen(false);
                     }}
+                    disabled={isCheckingSession}
                     className="w-full bg-[#00DBDC] border border-transparent rounded-lg py-4 text-[#0D0D0D] font-medium text-lg transition-all duration-200"
                   >
                     Sign in
@@ -273,6 +275,7 @@ export default function Navbar({ data, isMobile }: Props) {
       ) : (
         <button
           onClick={() => setIsLoginModalOpen(true)}
+          disabled={isCheckingSession}
           className="bg-[#00DBDC] border border-transparent rounded-lg px-10 md:px-[48px] md:h-[50px] text-[#0D0D0D] font-medium text-base hover:bg-transparent hover:border-[#00DBDC] hover:text-[#00DBDC] transition-all duration-200"
         >
           Sign in

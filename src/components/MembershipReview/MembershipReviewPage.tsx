@@ -7,6 +7,7 @@ import Navbar from "@/components/common/Navbar";
 import Footer from "@/components/common/Footer";
 import PaymentModal from "@/components/common/PaymentModal";
 import PaymentLoader from "@/components/common/PaymentLoader";
+import MemberSessionPanel from "@/components/common/MemberSessionPanel";
 import PaymentResultModal, {
   PaymentResultType,
 } from "@/components/common/PaymentResultModal";
@@ -32,7 +33,7 @@ export default function MembershipReviewPage({
   isMobile,
 }: MembershipReviewPageProps) {
   const router = useRouter();
-  const { isAuthenticated, user, loading, updateUserData, fetchProfile } =
+  const { isAuthenticated, user, loading, sessionStatus, updateUserData, fetchProfile } =
     useAuth();
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [termsAcceptanceId, setTermsAcceptanceId] = useState<number | null>(
@@ -59,10 +60,10 @@ export default function MembershipReviewPage({
   );
 
   useEffect(() => {
-    if (!loading && !isAuthenticated) {
+    if (sessionStatus === "ready" && !loading && !isAuthenticated) {
       router.replace("/membership");
     }
-  }, [isAuthenticated, loading, router]);
+  }, [isAuthenticated, loading, sessionStatus, router]);
 
   const recordTermsAcceptance = async () => {
     const token = sessionStorage.getItem("auth_token");
@@ -172,7 +173,9 @@ export default function MembershipReviewPage({
     setTermsAcceptanceId(null);
   };
 
-  if (loading || !isAuthenticated || !user) {
+  if (!isAuthenticated || !user) return <MemberSessionPanel isMobile={isMobile} />;
+
+  if (loading) {
     return (
       <div className="min-h-screen bg-[#0D0D0D] flex items-center justify-center">
         <PaymentLoader isVisible message="Loading membership review..." />

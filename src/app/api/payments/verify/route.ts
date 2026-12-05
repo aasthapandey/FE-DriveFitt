@@ -17,7 +17,6 @@ import { razorpayApiClient } from "@/lib/razorpayApiClient";
 import { generateInvoiceBuffer } from "@/utils/invoiceGenerator";
 import { sendMembershipSuccessEmail } from "@/utils/brevo";
 import { s3Service } from "@/lib/s3Service";
-// import { whatsappService } from "@/lib/whatsappService";
 
 export async function POST(request: NextRequest) {
   try {
@@ -339,36 +338,6 @@ export async function POST(request: NextRequest) {
               );
               // Don't fail the payment verification if email sending fails
             }
-
-            // Send WhatsApp message with invoice document
-            // try {
-            //   console.log("📱 Sending WhatsApp invoice document...");
-
-            //   // Use invoice URL if available, otherwise use a fallback URL
-            //   const finalInvoiceUrl =
-            //     invoiceUrl ||
-            //     "https://da8nru77lsio9.cloudfront.net/invoices/test-invoice-2025-09-10T14-52-28-810Z.pdf";
-
-            //   const whatsappResult = await whatsappService.sendInvoiceDocument({
-            //     customerName: invoiceData.customerName,
-            //     customerPhone: invoiceData.customerPhone,
-            //     invoiceUrl: finalInvoiceUrl,
-            //     receiptNumber: invoiceData.invoiceNumber,
-            //     membershipType: invoiceData.membershipType,
-            //     balancePaymentDate: "29th Dec 2025", // You can make this dynamic
-            //   });
-
-            //   if (whatsappResult.success) {
-            //     console.log("✅ WhatsApp invoice document sent successfully");
-            //   } else {
-            //     console.error(
-            //       "❌ WhatsApp sending failed:",
-            //       whatsappResult.error,
-            //     );
-            //   }
-            // } catch (whatsappError) {
-            //   console.error("❌ WhatsApp service error:", whatsappError);
-            // }
           } else {
             console.error(
               "❌ User not found for invoice generation, user_id:",

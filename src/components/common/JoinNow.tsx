@@ -15,12 +15,13 @@ export default function JoinNow({
   loginModalType = LoginModalType.EMAIL,
 }: JoinNowProps) {
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isCheckingSession } = useAuth();
 
   return (
     <section className="md:px-[120px] px-6 flex justify-center md:-my-[120px]">
       <ScrollAnimation delay={0.2} direction="up">
         <button
+          disabled={isCheckingSession}
           onClick={() => {
             if (isAuthenticated) {
               window.location.href = "/membership";

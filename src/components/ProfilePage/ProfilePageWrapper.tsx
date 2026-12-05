@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
 import ProfilePage from "./ProfilePage";
+import MemberSessionPanel from "@/components/common/MemberSessionPanel";
 import { ProfilePageData } from "@/types/staticPages";
 
 interface ProfilePageWrapperProps {
@@ -17,36 +18,14 @@ export default function ProfilePageWrapper({
   pageName,
   isMobile,
 }: ProfilePageWrapperProps) {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, sessionStatus } = useAuth();
   const router = useRouter();
-  const [hasCheckedAuth, setHasCheckedAuth] = useState(false);
 
   useEffect(() => {
-    // Mark that we've completed the initial auth check
-    setHasCheckedAuth(true);
-  }, []);
+    if (sessionStatus === "ready" && !isAuthenticated) router.replace("/");
+  }, [isAuthenticated, sessionStatus, router]);
 
-  useEffect(() => {
-    console.log(
-      "ProfilePageWrapper: Authentication check - isAuthenticated:",
-      isAuthenticated,
-      "hasCheckedAuth:",
-      hasCheckedAuth
-    );
-
-    // Only redirect if we've completed the initial auth check and user is not authenticated
-    if (hasCheckedAuth && !isAuthenticated) {
-      console.log(
-        "ProfilePageWrapper: Not authenticated after initial check, redirecting to home"
-      );
-      router.push("/");
-    }
-  }, [isAuthenticated, hasCheckedAuth, router]);
-
-  // If not authenticated after initial check, don't render the profile page
-  if (hasCheckedAuth && !isAuthenticated) {
-    return null;
-  }
+  if (!isAuthenticated || !user) return <MemberSessionPanel isMobile={isMobile} />;
 
   // Update the data with actual user information from Redux
   const updatedData: ProfilePageData = {
@@ -63,7 +42,6 @@ export default function ProfilePageWrapper({
     },
   };
 
-  console.log("ProfilePageWrapper: Rendering profile page with user:", user);
   return (
     <ProfilePage data={updatedData} pageName={pageName} isMobile={isMobile} />
   );

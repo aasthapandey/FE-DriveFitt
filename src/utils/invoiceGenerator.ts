@@ -30,6 +30,7 @@ interface ReceiptVoucherData {
   subject: string;
   description: string;
   totalAmount: number;
+  quantity?: number;
   amountInWords: string;
   tax?: { base: number; gst: number };
   paymentReference?: string;
@@ -139,9 +140,11 @@ export function generateReceiptVoucher(data: ReceiptVoucherData): ExtendedJsPDF 
   // Table headers
   const headers = [["Description", "Quantity", "Rate (Rs.)", "Amount (Rs.)"]];
 
-  const itemAmount = (data.tax?.base ?? data.totalAmount).toFixed(2);
+  const quantity = data.quantity ?? 1;
+  const itemTotal = data.tax?.base ?? data.totalAmount;
+  const itemAmount = itemTotal.toFixed(2);
   const tableData = [
-    [data.description, "1", itemAmount, itemAmount],
+    [data.description, String(quantity), (itemTotal / quantity).toFixed(2), itemAmount],
     ...(data.tax ? [
       ["Subtotal (before GST)", "", "", itemAmount],
       ["GST @5% (IGST/CGST+SGST)", "", "", data.tax.gst.toFixed(2)],
@@ -155,6 +158,7 @@ export function generateReceiptVoucher(data: ReceiptVoucherData): ExtendedJsPDF 
     body: tableData,
     startY: tableY,
     theme: "grid",
+    tableWidth: 165,
     styles: {
       fontSize: 9,
       cellPadding: 2,

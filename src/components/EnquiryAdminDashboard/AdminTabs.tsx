@@ -1,17 +1,17 @@
-import Link from "next/link";
-
 const tabs = [
   { href: "/admin/enquiries", label: "Enquiry leads" },
   { href: "/admin/contact-submissions", label: "Contact submissions" },
   { href: "/admin/lead-generation", label: "Lead generation" },
   { href: "/admin/trial-buyers", label: "Trial buyers" },
+  { href: "/admin/events", label: "Events" },
 ] as const;
 
 export default function AdminTabs({ active }: { active: (typeof tabs)[number]["href"] }) {
   return (
     <nav aria-label="Admin views" className="mb-6 flex flex-wrap gap-3">
       {tabs.map(({ href, label }) => (
-        <Link
+        // A fresh request checks the current login cookie after sign-in.
+        <a
           key={href}
           href={href}
           aria-current={active === href ? "page" : undefined}
@@ -22,7 +22,7 @@ export default function AdminTabs({ active }: { active: (typeof tabs)[number]["h
           }`}
         >
           {label}
-        </Link>
+        </a>
       ))}
     </nav>
   );

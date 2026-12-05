@@ -35,10 +35,10 @@ class AuthService {
 
       if (!response.ok) {
         if (response.status >= 500) {
-          throw new Error("Server Down, Please try again later.");
+          throw Object.assign(new Error("Server Down, Please try again later."), { status: response.status });
         }
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.message || `HTTP ${response.status}`);
+        throw Object.assign(new Error(errorData.message || `HTTP ${response.status}`), { status: response.status });
       }
 
       return await response.json();
@@ -103,8 +103,7 @@ class AuthService {
     });
   }
 
-  async getUserProfile(): Promise<User> {
-    const token = sessionStorage.getItem("auth_token");
+  async getUserProfile(token = this.getCurrentToken(), signal?: AbortSignal): Promise<User> {
     if (!token) {
       throw new Error("No authentication token found");
     }
@@ -113,13 +112,15 @@ class AuthService {
       "/api/user/profile",
       {
         method: "GET",
+        cache: "no-store",
+        signal,
         headers: {
           Authorization: `Bearer ${token}`,
         },
       }
     );
 
-    if (!response.success) {
+    if (!response.success || !response.data) {
       throw new Error("Failed to fetch user profile");
     }
 

@@ -86,6 +86,7 @@ export default function EnquiryAdminDashboard() {
   const [admin, setAdmin] = useState<Admin | null>(null);
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
+  const [localOtp, setLocalOtp] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
@@ -162,10 +163,11 @@ export default function EnquiryAdminDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "send_otp", phone, resend }),
       });
-      const result = await readApiResponse(response);
+      const result = await readApiResponse<{ delivery: "local" }>(response);
       if (!response.ok || !result.success) {
         throw new Error(result.message || "Unable to send OTP.");
       }
+      setLocalOtp(result.data?.delivery === "local");
       setOtp("");
       setSecondsLeft(60);
       setScreen("otp");
@@ -270,7 +272,9 @@ export default function EnquiryAdminDashboard() {
             <p className="mt-2 text-sm leading-5 text-[#8A8A8A]">
               {screen === "phone"
                 ? "Use an authorized mobile number to view enquiry leads."
-                : `We sent a 4-digit code on WhatsApp to +91 ${phone}.`}
+                : localOtp
+                  ? "Enter the local test code."
+                  : `We sent a 4-digit code on WhatsApp to +91 ${phone}.`}
             </p>
 
             {screen === "phone" ? (

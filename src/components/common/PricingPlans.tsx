@@ -31,7 +31,7 @@ const PricingPlans = ({ plans, className, isMobile }: PricingPlansProps) => {
   const { isAuthenticated, user } = useSelector(
     (state: RootState) => state.auth,
   );
-  const { checkUserMembership } = useAuth();
+  const { checkUserMembership, isCheckingSession } = useAuth();
   const router = useRouter();
 
   // Check user's current membership on component mount
@@ -602,7 +602,7 @@ const PricingPlans = ({ plans, className, isMobile }: PricingPlansProps) => {
                             : handlePaymentClick(plans[activePlanIndex])
                         }
                         disabled={
-                          getButtonConfig(plans[activePlanIndex]).disabled
+                          isCheckingSession || getButtonConfig(plans[activePlanIndex]).disabled
                         }
                       >
                         <span
@@ -754,7 +754,7 @@ const PricingPlans = ({ plans, className, isMobile }: PricingPlansProps) => {
                         ? undefined
                         : handlePaymentClick(plan)
                     }
-                    disabled={getButtonConfig(plan).disabled}
+                    disabled={isCheckingSession || getButtonConfig(plan).disabled}
                   >
                     <span
                       className={`text-sm md:text-lg lg:text-xl font-medium leading-[100%] tracking-[-5%] ${

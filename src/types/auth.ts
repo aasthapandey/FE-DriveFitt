@@ -42,6 +42,7 @@ export interface User {
 }
 
 export interface AuthState {
+  sessionStatus: "idle" | "checking" | "ready" | "unavailable";
   isAuthenticated: boolean;
   user: User | null;
   token: string | null;

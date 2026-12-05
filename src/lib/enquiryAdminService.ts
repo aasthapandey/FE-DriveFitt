@@ -59,6 +59,19 @@ const findActiveAdminById = async (id: number) => {
   return rows[0] || null;
 };
 
+const getLocalAdminOtpKey = (phone: string) => {
+  if (
+    process.env.NODE_ENV !== "development" ||
+    process.env.VERCEL ||
+    !["127.0.0.1", "localhost", "::1"].includes(process.env.DB_HOST ?? "") ||
+    normalizeIndianPhone(process.env.DEV_ENQUIRY_ADMIN_OTP_PHONE ?? "") !== phone
+  ) {
+    return null;
+  }
+  // Keep the local challenge separate from member login codes in the same database.
+  return `admin:${phone.slice(3)}`;
+};
+
 export const sendEnquiryAdminOtp = async (phoneInput: string) => {
   const phone = normalizeIndianPhone(phoneInput);
   if (!phone) throw new Error("UNAUTHORIZED");
@@ -67,11 +80,14 @@ export const sendEnquiryAdminOtp = async (phoneInput: string) => {
   if (!admin) throw new Error("UNAUTHORIZED");
 
   const localPhone = phone.slice(3);
+  const localOtpKey = getLocalAdminOtpKey(phone);
   const generated = await otpService.generateAndStoreOTP(
-    localPhone,
+    localOtpKey ?? localPhone,
     OTPPurpose.LOGIN,
+    localOtpKey ? "0000" : undefined,
   );
   if (!generated.success || !generated.otp) throw new Error("OTP_DELIVERY_FAILED");
+  if (localOtpKey) return null;
 
   const delivery = await smsService.sendOTP(localPhone, generated.otp, {
     // Admin requests should never be blocked by the vendor's duplicate-message cooldown.
@@ -102,7 +118,7 @@ export const verifyEnquiryAdminOtp = async (phoneInput: string, otp: string) => 
   if (!admin) throw new Error("INVALID_OTP");
 
   const verified = await otpService.verifyOTP(
-    phone.slice(3),
+    getLocalAdminOtpKey(phone) ?? phone.slice(3),
     otp,
     OTPPurpose.LOGIN,
   );

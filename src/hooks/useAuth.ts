@@ -79,6 +79,7 @@ export const useAuth = () => {
 
   return {
     ...auth,
+    isCheckingSession: auth.sessionStatus === "idle" || auth.sessionStatus === "checking",
     login,
     register,
     checkUserMembership,

@@ -3,7 +3,7 @@ import { waitUntil } from "@vercel/functions";
 import { getConnection } from "@/lib/database";
 
 export interface EmailDeliveryDetails {
-  type: "contact_form" | "lead_generation" | "franchise_enquiry" | "membership_receipt" | "trial_pass_receipt" | "diagnostic";
+  type: "contact_form" | "lead_generation" | "franchise_enquiry" | "membership_receipt" | "trial_pass_receipt" | "event_confirmation" | "diagnostic";
   trigger: string;
   reference?: string | number;
   recipient: string;
