@@ -22,7 +22,7 @@ export default async function EventsPage() {
           {events.map((event) => (
             <Link key={event.eventId} href={eventPath(event.slug)}
               className="rounded-2xl border border-white/10 bg-[#171717] p-3 transition-colors hover:border-[#00DBDC]/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#00DBDC]">
-              <EventArtwork event={event} square />
+              <EventArtwork event={event} tile />
               <div className="px-2 pb-2 pt-4">
                 <h2 className="break-words text-xl font-semibold leading-6">{event.title}</h2>
                 <p className="mt-2 text-sm text-white/80">{formatEventSchedule(event.startsAt, event.endsAt)}</p>

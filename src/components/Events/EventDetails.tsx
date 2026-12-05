@@ -20,20 +20,20 @@ export function EventRegistrationNotice({ title, message }: { title: string; mes
   );
 }
 
-export function EventArtwork({ event, square = false }: { event: EventPageData; square?: boolean }) {
+export function EventArtwork({ event, tile = false }: { event: EventPageData; tile?: boolean }) {
   const image = eventCreative(event.creativeId, event.revisionId === 0 && event.slug === "blitz-2-0");
 
   return (
-    <div className={square ? "relative aspect-square rounded-xl bg-[#0D0D0D]" : "rounded-2xl border border-white/10 bg-[#141414] p-2"}>
+    <div className={tile ? "overflow-hidden rounded-xl bg-[#0D0D0D]" : "rounded-2xl border border-white/10 bg-[#141414] p-2"}>
       <Image
         src={image}
         alt={`Poster for ${event.title}`}
         width={1080}
         height={1350}
-        priority={!square}
+        priority={!tile}
         unoptimized={Boolean(event.creativeId)}
-        sizes={square ? "(min-width: 1024px) 32vw, (min-width: 640px) 50vw, 100vw" : "(min-width: 1320px) 490px, (min-width: 768px) 40vw, 100vw"}
-        className={`block w-full object-contain ${square ? "absolute inset-0 h-full p-1" : "h-auto max-h-[720px]"}`}
+        sizes={tile ? "(min-width: 1024px) 32vw, (min-width: 640px) 50vw, 100vw" : "(min-width: 1320px) 490px, (min-width: 768px) 40vw, 100vw"}
+        className={tile ? "block h-auto w-full" : "block h-auto max-h-[720px] w-full object-contain"}
       />
     </div>
   );
