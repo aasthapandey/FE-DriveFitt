@@ -7,7 +7,7 @@ import { jwtService } from "@/lib/jwtService";
 import { getRazorpayInstance, verifyPaymentSignature } from "@/lib/razorpay";
 import { TRIAL_PASS_EMAIL_PATTERN } from "@/config/trialPass";
 import { isEventId, isEventSlug, type BookingStatus, type EventPageData } from "./shared";
-import { EventError, eventColumns, eventTransaction } from "./store";
+import { EventError, eventColumns, eventTicketInventory, eventTransaction } from "./store";
 
 type Booking = EventPageData & RowDataPacket & {
   reference: string;
@@ -16,6 +16,7 @@ type Booking = EventPageData & RowDataPacket & {
   amountPaise: number;
   bookingState: "pending" | "confirmed" | "payment_review";
   held: number;
+  released: number;
   orderId: string | null;
   paymentId: string | null;
   phone: string;
@@ -32,7 +33,8 @@ async function findBooking(connection: BookingQuery, where: string, values: stri
             b.state AS bookingState, b.amount_paise AS amountPaise,
             b.phone, b.email, b.name, b.user_id AS userId,
             b.razorpay_order_id AS orderId, b.razorpay_payment_id AS paymentId,
-            COALESCE(b.reserved_until > UTC_TIMESTAMP(3), FALSE) AS held
+            COALESCE(b.reserved_until > UTC_TIMESTAMP(3), FALSE) AS held,
+            b.reserved_until IS NULL AS released
      FROM event_bookings b JOIN events e ON e.id = b.event_id
      JOIN event_revisions r ON r.id = b.revision_id
      WHERE ${where}${lock ? " FOR UPDATE" : ""}`, values,
@@ -49,26 +51,16 @@ async function publishedEvent(connection: PoolConnection, eventId: string) {
   return rows[0] ?? null;
 }
 
-async function activeTickets(connection: PoolConnection, eventId: string, exclude = "") {
-  const [rows] = await connection.execute<(RowDataPacket & { quantity: number })[]>(
-    `SELECT COALESCE(SUM(quantity), 0) AS quantity FROM event_bookings
-     WHERE event_id = ? AND id <> ?
-       AND (state = 'confirmed' OR (state = 'pending' AND reserved_until > UTC_TIMESTAMP(3)))`,
-    [eventId, exclude],
-  );
-  return Number(rows[0].quantity);
-}
-
 async function duplicateBooking(
   connection: PoolConnection, eventId: string, phone: string, userId: number | null, exclude = "",
 ) {
-  const [rows] = await connection.execute<RowDataPacket[]>(
-    `SELECT 1 FROM event_bookings WHERE event_id = ? AND id <> ?
+  const [rows] = await connection.execute<(RowDataPacket & { state: Booking["bookingState"] })[]>(
+    `SELECT state FROM event_bookings WHERE event_id = ? AND id <> ?
      AND (phone = ? OR user_id = ?)
      AND (state IN ('confirmed', 'payment_review') OR (state = 'pending' AND reserved_until > UTC_TIMESTAMP(3)))
-     LIMIT 1`, [eventId, exclude, phone, userId],
+     ORDER BY state = 'pending' LIMIT 1`, [eventId, exclude, phone, userId],
   );
-  return rows.length > 0;
+  return rows[0]?.state;
 }
 
 export function eventCheckoutEnabled() {
@@ -87,7 +79,8 @@ function asStatus(booking: Booking, checkout = false): BookingStatus {
     capacity: booking.capacity, maxTickets: booking.maxTickets, creativeId: booking.creativeId,
   };
   return {
-    reference: booking.reference, state, event, quantity: booking.quantity, amountPaise: booking.amountPaise,
+    reference: booking.reference, requestId: booking.requestId, state, event,
+    quantity: booking.quantity, amountPaise: booking.amountPaise,
     checkout: checkout && state === "pending" && booking.orderId && booking.status !== "cancelled"
       ? { key: process.env.RAZORPAY_KEY_ID!, orderId: booking.orderId }
       : undefined,
@@ -116,6 +109,7 @@ async function bookingUser(auth: string | null, phone: string) {
 export async function startEventBooking(body: Record<string, unknown>, auth: string | null) {
   const slug = field(body, "slug");
   const requestId = field(body, "requestId");
+  const previousRequestId = field(body, "previousRequestId");
   const phone = normalizeIndianPhone(field(body, "phone"));
   const email = field(body, "email").toLowerCase();
   const name = field(body, "name");
@@ -126,8 +120,10 @@ export async function startEventBooking(body: Record<string, unknown>, auth: str
     throw new EventError("Check your contact details, ticket quantity and acceptance of the terms.", 400);
   }
   const userId = await bookingUser(auth, phone);
+  const sameDetails = (booking: Booking) =>
+    booking.phone === phone && booking.email === email && booking.name === name && booking.quantity === quantity;
 
-  const booking = await eventTransaction(async (connection) => {
+  const result = await eventTransaction(async (connection) => {
     const [events] = await connection.execute<(RowDataPacket & { id: string })[]>(
       "SELECT id FROM events WHERE slug = ? FOR UPDATE", [slug],
     );
@@ -135,10 +131,26 @@ export async function startEventBooking(body: Record<string, unknown>, auth: str
     if (!eventId) throw new EventError("Event unavailable.", 404);
     const existing = await findBooking(connection, "b.request_id = ? AND e.slug = ?", [requestId, slug]);
     if (existing) {
-      if (existing.phone !== phone || existing.email !== email || existing.name !== name || existing.quantity !== quantity) {
+      if (!sameDetails(existing)) {
         throw new EventError("Use the original booking details to resume this checkout.");
       }
-      return existing;
+      return { booking: existing };
+    }
+    const previous = isEventId(previousRequestId)
+      ? await findBooking(connection, "b.request_id = ? AND e.slug = ? AND b.phone = ?", [previousRequestId, slug, phone], true)
+      : null;
+    if (previous) {
+      if (previous.bookingState !== "pending" || (previous.held && previous.revisionId === body.revisionId && sameDetails(previous))) {
+        return { booking: previous };
+      }
+      if (previous.orderId && !previous.released) {
+        const { items } = await getRazorpayInstance().orders.fetchPayments(previous.orderId);
+        const payment = items.find((item) => item.status === "captured");
+        if (payment) return { payment };
+        if (items.some((item) => item.status !== "failed")) {
+          throw new EventError("Your earlier payment is still processing. Wait a moment and try again.");
+        }
+      }
     }
     const event = await publishedEvent(connection, eventId);
     if (!event || event.status !== "published" || event.ended || event.registrationClosed) {
@@ -147,13 +159,26 @@ export async function startEventBooking(body: Record<string, unknown>, auth: str
     if (event.revisionId !== body.revisionId) throw new EventError("The event details changed. Refresh before booking.");
     if (quantity > event.maxTickets) throw new EventError("Choose a ticket quantity within this event’s booking limit.", 400);
     if (event.pricePaise && !eventCheckoutEnabled()) throw new EventError("Payment is temporarily unavailable.", 503);
-    if (await duplicateBooking(connection, eventId, phone, userId)) {
+    const duplicate = await duplicateBooking(connection, eventId, phone, userId, previous?.reference);
+    if (duplicate === "pending") {
+      throw new EventError("There’s an unpaid checkout for this mobile number. Reopen it in the original tab or try again when the ticket hold expires.");
+    }
+    if (duplicate) {
       throw new EventError("A booking already exists for this mobile number. Check your email or contact the club for help.");
     }
-    if (event.capacity !== null && await activeTickets(connection, eventId) + quantity > event.capacity) {
-      throw new EventError("There aren’t enough tickets left for this booking.");
+    if (event.capacity !== null) {
+      const { active, held } = await eventTicketInventory(connection, eventId, previous?.requestId);
+      const available = Math.max(0, event.capacity - active + held);
+      if (available < quantity) {
+        throw new EventError(available === 0 ? "This event is currently at capacity."
+          : `Only ${available} ${available === 1 ? "ticket is" : "tickets are"} available for this booking.`);
+      }
     }
 
+    if (previous && !previous.released) {
+      // Keep the original order linked so a late payment can still be reconciled.
+      await connection.execute("UPDATE event_bookings SET reserved_until = NULL WHERE id = ?", [previous.reference]);
+    }
     const reference = randomUUID();
     await connection.execute(
       `INSERT INTO event_bookings
@@ -165,10 +190,15 @@ export async function startEventBooking(body: Record<string, unknown>, auth: str
       [reference, requestId, eventId, event.revisionId, userId, name, email, phone, quantity, event.pricePaise,
         event.pricePaise * quantity, event.pricePaise, event.pricePaise, event.pricePaise],
     );
-    return (await findBooking(connection, "b.id = ?", [reference]))!;
+    return { booking: (await findBooking(connection, "b.id = ?", [reference]))! };
   });
 
-  return prepareCheckout(booking);
+  if (result.payment) {
+    const paid = await recordEventPayment(result.payment);
+    if (paid) return paid;
+    throw new EventError("Your earlier payment is being checked. Try again in a moment.");
+  }
+  return prepareCheckout(result.booking);
 }
 
 async function prepareCheckout(booking: Booking) {
@@ -220,10 +250,10 @@ export async function recordEventPayment(payment: CapturedEventPayment) {
     }
     const event = await publishedEvent(connection, booking.eventId);
     const correctAmount = payment.currency === "INR" && Number(payment.amount) === booking.amountPaise;
-    const slotAvailable = event && event.status !== "cancelled" && (booking.held ||
+    const slotAvailable = !booking.released && event && event.status !== "cancelled" && (booking.held ||
       (event.status === "published" && !event.ended && !event.registrationClosed &&
        !(await duplicateBooking(connection, booking.eventId, booking.phone, booking.userId, booking.reference)) &&
-       (event.capacity === null || await activeTickets(connection, booking.eventId, booking.reference) + booking.quantity <= event.capacity)));
+       (event.capacity === null || (await eventTicketInventory(connection, booking.eventId)).active + booking.quantity <= event.capacity)));
     const state = slotAvailable && correctAmount ? "confirmed" : "payment_review";
     await connection.execute(
       `UPDATE event_bookings SET state = ?, razorpay_payment_id = ?, paid_at = UTC_TIMESTAMP(3),

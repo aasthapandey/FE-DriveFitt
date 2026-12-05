@@ -2,29 +2,32 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { formatTrialPrice } from "@/config/trialPass";
 import { RazorpayHostedCheckout } from "@/lib/razorpayHostedCheckout";
-import { bookingSessionKey, eventPath, type BookingStatus, type EventPageData } from "@/lib/events/shared";
+import { bookingSessionKey, eventPath, type BookingStatus, type EventAvailability, type EventPageData } from "@/lib/events/shared";
 import { eventButton } from "./EventDetails";
-import { bookingRequest } from "./bookingRequest";
+import { bookingAvailability, bookingRequest } from "./bookingRequest";
 
 const inputClass = "min-h-10 w-full min-w-0 rounded-lg border border-[#333333] bg-white px-4 py-1.5 text-base text-[#0D0D0D] outline-none transition-colors focus:border-[#00DBDC] focus:ring-1 focus:ring-[#00DBDC] md:py-2";
 const labelClass = "flex min-w-0 flex-col gap-1.5 text-xs text-[#8A8A8A] md:text-sm";
 const stepButton = "flex size-11 items-center justify-center text-lg font-medium text-[#00DBDC] hover:bg-white/10 disabled:cursor-not-allowed disabled:text-white/30";
 
-export default function EventBookingForm({ event, unavailable }: { event: EventPageData; unavailable?: string }) {
+export default function EventBookingForm({ event, availability = { remainingTickets: null, heldTickets: 0 }, unavailable }: {
+  event: EventPageData; availability?: EventAvailability; unavailable?: string;
+}) {
   const router = useRouter();
   const { user, token, isCheckingSession } = useAuth();
   const [contact, setContact] = useState({ name: "", email: "", phone: "" });
   const [quantity, setQuantity] = useState(1);
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ text: string; error?: boolean }>();
   const [savedAttempt, setSavedAttempt] = useState<string | null>(null);
+  const [inventory, setInventory] = useState(availability);
   const [footerVisible, setFooterVisible] = useState(false);
-  const attempt = useRef<string>();
+  const attempt = useRef<{ requestId: string; details: string }>();
   const inFlight = useRef(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -42,7 +45,19 @@ export default function EventBookingForm({ event, unavailable }: { event: EventP
   }, [user, accountPhone]);
 
   const sessionKey = bookingSessionKey(event.slug);
-  useEffect(() => setSavedAttempt(sessionStorage.getItem(sessionKey)), [sessionKey]);
+  const refreshAvailability = useCallback(async () => {
+    if (event.capacity === null || unavailable) return;
+    try {
+      setInventory(await bookingAvailability(event.slug, sessionStorage.getItem(sessionKey)));
+    } catch {
+      // The server checks capacity again when the buyer submits the form.
+    }
+  }, [event.capacity, event.slug, sessionKey, unavailable]);
+  useEffect(() => {
+    const saved = sessionStorage.getItem(sessionKey);
+    setSavedAttempt(saved);
+    if (saved) void refreshAvailability();
+  }, [sessionKey, refreshAvailability]);
   useEffect(() => {
     const footer = document.getElementById("events-site-footer");
     if (!footer) return;
@@ -54,15 +69,20 @@ export default function EventBookingForm({ event, unavailable }: { event: EventP
     return () => observer.disconnect();
   }, []);
 
+  const { remainingTickets, heldTickets } = inventory;
+  const ticketLimit = remainingTickets === null ? event.maxTickets : Math.min(event.maxTickets, remainingTickets + heldTickets);
   const ready = Boolean(contact.name.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email.trim()) &&
-    /^[6-9]\d{9}$/.test(contact.phone) && quantity > 0 && quantity <= event.maxTickets && acceptTerms);
+    /^[6-9]\d{9}$/.test(contact.phone) && quantity > 0 && quantity <= ticketLimit && acceptTerms);
   const paid = event.pricePaise > 0;
   const unitPrice = paid ? formatTrialPrice(event.pricePaise) : "Free registration";
   const total = paid ? formatTrialPrice(event.pricePaise * quantity) : "Free";
 
   function showDialog() {
     const dialog = dialogRef.current;
-    if (dialog?.isConnected && !dialog.open) dialog.showModal();
+    if (dialog?.isConnected && !dialog.open) {
+      dialog.showModal();
+      void refreshAvailability();
+    }
   }
 
   function unlock() {
@@ -79,6 +99,7 @@ export default function EventBookingForm({ event, unavailable }: { event: EventP
     if (booking.state === "expired") {
       attempt.current = undefined;
       sessionStorage.removeItem(sessionKey);
+      sessionStorage.removeItem(`${sessionKey}:payment`);
       setSavedAttempt(null);
       throw new Error("This checkout expired. Submit the form again to check ticket availability.");
     }
@@ -103,7 +124,7 @@ export default function EventBookingForm({ event, unavailable }: { event: EventP
       modal: {
         ondismiss: () => {
           if (completed) return;
-          setMessage("Checkout closed. You can continue with the same booking.");
+          setMessage({ text: "Checkout closed. You can change your tickets or try payment again." });
           unlock();
           showDialog();
         },
@@ -123,23 +144,32 @@ export default function EventBookingForm({ event, unavailable }: { event: EventP
     if (inFlight.current || isCheckingSession || unavailable || (resume ? !savedAttempt : !ready)) return;
     inFlight.current = true;
     setBusy(true);
-    setMessage("");
+    setMessage(undefined);
     try {
-      const requestId = resume ? savedAttempt! : attempt.current ?? crypto.randomUUID();
-      if (!resume) attempt.current = requestId;
+      const previousRequestId = sessionStorage.getItem(sessionKey);
+      const details = JSON.stringify([contact, quantity, event.revisionId]);
+      const requestId = resume ? savedAttempt! : attempt.current?.details === details
+        ? attempt.current.requestId : crypto.randomUUID();
+      if (!resume) attempt.current = { requestId, details };
       const booking = await bookingRequest(resume ? { action: "resume", slug: event.slug, requestId } : {
-        action: "start", slug: event.slug, requestId, revisionId: event.revisionId,
+        action: "start", slug: event.slug, requestId, previousRequestId, revisionId: event.revisionId,
         ...contact, quantity, acceptTerms,
       }, token);
-      if (sessionStorage.getItem(sessionKey) !== requestId) sessionStorage.removeItem(`${sessionKey}:payment`);
-      sessionStorage.setItem(sessionKey, requestId);
-      setSavedAttempt(requestId);
-      await openBooking(booking, requestId, resume ? { name: "", email: "", contact: "" } : {
+      const activeRequestId = booking.requestId;
+      if (previousRequestId !== activeRequestId) sessionStorage.removeItem(`${sessionKey}:payment`);
+      sessionStorage.setItem(sessionKey, activeRequestId);
+      setSavedAttempt(activeRequestId);
+      attempt.current = undefined;
+      await openBooking(booking, activeRequestId, resume ? { name: "", email: "", contact: "" } : {
         name: contact.name, email: contact.email, contact: `+91${contact.phone}`,
       });
     } catch (error) {
-      setMessage(error instanceof Error && !/Razorpay|fetch|\.open/.test(error.message)
-        ? error.message : "Could not open checkout. Please try again.");
+      setMessage({
+        error: true,
+        text: error instanceof Error && !/Razorpay|fetch|\.open/.test(error.message)
+          ? error.message : "Could not open checkout. Please try again.",
+      });
+      void refreshAvailability();
       unlock();
     }
   }
@@ -151,16 +181,34 @@ export default function EventBookingForm({ event, unavailable }: { event: EventP
 
   return (
     <>
-      <div className={`fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-4 border-t border-white/15 bg-[#171717] px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:static md:rounded-xl md:border md:p-4 ${footerVisible ? "invisible md:visible" : ""}`}>
-        <div className="min-w-0">
-          <p className="text-lg font-semibold leading-6 md:text-xl">{unitPrice}</p>
-          {paid && <p className="text-xs text-[#A8A8A8] md:text-sm">Per ticket</p>}
+      {remainingTickets === 0 && (
+        <div className="mb-4 rounded-xl border border-white/15 bg-[#171717] p-4 text-sm" role="status">
+          <p className="font-semibold">Currently at capacity</p>
+          <p className="mt-1 text-white/70">All tickets are booked or on hold.</p>
+          {!savedAttempt && (
+            <button type="button" onClick={() => void refreshAvailability()} className="mt-2 text-[#00DBDC] underline">
+              Check availability
+            </button>
+          )}
         </div>
-        <button type="button" ref={triggerRef} aria-haspopup="dialog" aria-controls={dialogId}
-          onClick={showDialog} disabled={busy} className={eventButton + " shrink-0 disabled:opacity-50"}>
-          Book your slot
-        </button>
-      </div>
+      )}
+      {remainingTickets !== null && remainingTickets > 0 && remainingTickets < 10 && (
+        <p className="mb-4 rounded-xl border border-amber-300/25 bg-amber-300/10 px-4 py-3 text-sm text-amber-100" role="status">
+          <strong>Selling out soon.</strong> {remainingTickets === 1 ? "1 ticket left." : `${remainingTickets} tickets left.`}
+        </p>
+      )}
+      {(ticketLimit > 0 || savedAttempt) && (
+        <div className={`fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-4 border-t border-white/15 bg-[#171717] px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:static md:rounded-xl md:border md:p-4 ${footerVisible ? "invisible md:visible" : ""}`}>
+          <div className="min-w-0">
+            <p className="text-lg font-semibold leading-6 md:text-xl">{unitPrice}</p>
+            {paid && <p className="text-xs text-[#A8A8A8] md:text-sm">Per ticket</p>}
+          </div>
+          <button type="button" ref={triggerRef} aria-haspopup="dialog" aria-controls={dialogId}
+            onClick={showDialog} disabled={busy} className={eventButton + " shrink-0 disabled:opacity-50"}>
+            {ticketLimit === 0 ? "Open booking" : "Book your slot"}
+          </button>
+        </div>
+      )}
       <dialog ref={dialogRef} id={dialogId} aria-labelledby={titleId}
         onCancel={(e) => { if (busy) e.preventDefault(); }}
         onClose={() => {
@@ -184,6 +232,12 @@ export default function EventBookingForm({ event, unavailable }: { event: EventP
               <div>
                 <p className="font-medium">Tickets</p>
                 <p className="mt-1 text-sm text-[#A8A8A8]">{paid ? unitPrice + " per ticket" : unitPrice}</p>
+                {ticketLimit < event.maxTickets && (
+                  <p className="mt-1 text-sm text-amber-100" role="status">
+                    {ticketLimit === 0 ? "This event is currently at capacity."
+                      : `Only ${ticketLimit} ${ticketLimit === 1 ? "ticket" : "tickets"} available for this booking.`}
+                  </p>
+                )}
               </div>
               {event.maxTickets > 1 ? (
                 <div role="group" aria-label="Number of tickets" className="flex items-center overflow-hidden rounded-lg border border-white/15 bg-[#151515]">
@@ -193,7 +247,7 @@ export default function EventBookingForm({ event, unavailable }: { event: EventP
                   </button>
                   <output aria-label="Ticket quantity" className="min-w-9 text-center font-semibold tabular-nums">{quantity}</output>
                   <button type="button" aria-label="Add one ticket" className={stepButton}
-                    disabled={busy || quantity >= event.maxTickets} onClick={() => setQuantity((count) => Math.min(event.maxTickets, count + 1))}>
+                    disabled={busy || quantity >= ticketLimit} onClick={() => setQuantity((count) => Math.min(ticketLimit, count + 1))}>
                     <span aria-hidden="true">+</span>
                   </button>
                 </div>
@@ -230,7 +284,8 @@ export default function EventBookingForm({ event, unavailable }: { event: EventP
               </span>
             </label>
             {unavailable && <p role="status" className="text-sm text-white/65">{unavailable}</p>}
-            {message && <p role="alert" className="text-sm text-red-300">{message}</p>}
+            {message && <p role={message.error ? "alert" : "status"}
+              className={message.error ? "text-sm text-red-300" : "text-sm text-white/70"}>{message.text}</p>}
             {savedAttempt && !unavailable && (
               <button type="button" onClick={() => void book(true)} disabled={busy || isCheckingSession} className="justify-self-start text-sm font-medium text-[#00DBDC] underline disabled:opacity-50">
                 Open existing booking

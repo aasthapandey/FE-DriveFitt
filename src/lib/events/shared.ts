@@ -22,11 +22,17 @@ export interface EventPageData {
 
 export interface BookingStatus {
   reference: string;
+  requestId: string;
   state: "pending" | "expired" | "confirmed" | "payment_review";
   quantity: number;
   amountPaise: number;
   event: EventPageData;
   checkout?: { key: string; orderId: string };
+}
+
+export interface EventAvailability {
+  remainingTickets: number | null;
+  heldTickets: number;
 }
 
 export const isEventId = (value: unknown): value is string =>

@@ -1,7 +1,26 @@
 import type { RowDataPacket } from "mysql2";
-import type { PoolConnection } from "mysql2/promise";
+import type { Pool, PoolConnection } from "mysql2/promise";
 import { getConnection } from "@/lib/database";
 import type { EventPageData } from "./shared";
+
+export async function eventTicketInventory(
+  connection: Pick<Pool | PoolConnection, "execute">, eventId: string, requestId: string | null = null,
+) {
+  const [rows] = await connection.execute<(RowDataPacket & { active: number; held: number })[]>(
+    `SELECT COALESCE(SUM(quantity), 0) AS active,
+            COALESCE(SUM(CASE WHEN request_id = ? AND state = 'pending' THEN quantity ELSE 0 END), 0) AS held
+     FROM event_bookings WHERE event_id = ?
+       AND (state = 'confirmed' OR (state = 'pending' AND reserved_until > UTC_TIMESTAMP(3)))`,
+    [requestId, eventId],
+  );
+  return { active: Number(rows[0].active), held: Number(rows[0].held) };
+}
+
+export async function getEventAvailability(event: EventPageData, requestId: string | null = null) {
+  if (event.capacity === null) return { remainingTickets: null, heldTickets: 0 };
+  const { active, held } = await eventTicketInventory(await getConnection(), event.eventId, requestId);
+  return { remainingTickets: Math.max(0, event.capacity - active), heldTickets: held };
+}
 
 export class EventError extends Error {
   constructor(message: string, public status = 409) {

@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import EventBookingForm from "@/components/Events/EventBookingForm";
 import EventDetails, { eventHeading, eventPanel, eventShell } from "@/components/Events/EventDetails";
 import { isEventSlug } from "@/lib/events/shared";
-import { getPublicEvent } from "@/lib/events/store";
+import { getEventAvailability, getPublicEvent } from "@/lib/events/store";
 import { eventCheckoutEnabled } from "@/lib/events/bookings";
 
 type Props = { params: { slug: string } };
@@ -27,6 +27,7 @@ export default async function EventPage({ params }: Props) {
   const unavailable = preview || (process.env.NODE_ENV === "development" && event.pricePaise && !eventCheckoutEnabled())
     ? "Development preview. Checkout is disabled."
     : event.pricePaise && !eventCheckoutEnabled() ? "Online payment is temporarily unavailable." : undefined;
+  const availability = await getEventAvailability(event);
 
   return (
     <main className={`${eventShell} pb-16 pt-5 sm:pb-24 sm:pt-8`}>
@@ -36,7 +37,7 @@ export default async function EventPage({ params }: Props) {
       <EventDetails
         event={event}
         bookingAction={!cancelled && !closed && (
-          <EventBookingForm event={event} unavailable={unavailable} />
+          <EventBookingForm event={event} availability={availability} unavailable={unavailable} />
         )}
       >
         {cancelled || closed ? (

@@ -3,18 +3,24 @@ import { NextResponse } from "next/server";
 import { isEventId, isEventSlug } from "@/lib/events/shared";
 import { eventBookingStatus, startEventBooking } from "@/lib/events/bookings";
 import { deliverEventConfirmation } from "@/lib/events/email";
-import { EventError } from "@/lib/events/store";
+import { EventError, getEventAvailability, getPublicEvent } from "@/lib/events/store";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
-  if (!body || !isEventSlug(body.slug) || !isEventId(body.requestId) ||
-      !["start", "resume", "verify", "status"].includes(body.action)) {
+  if (!body || !isEventSlug(body.slug) || !["start", "resume", "verify", "status", "availability"].includes(body.action) ||
+      (body.action !== "availability" && !isEventId(body.requestId))) {
     return NextResponse.json({ message: "Invalid booking request." }, { status: 400 });
   }
   try {
+    if (body.action === "availability") {
+      const event = await getPublicEvent(body.slug);
+      if (!event) throw new EventError("Event unavailable.", 404);
+      const requestId = isEventId(body.requestId) ? body.requestId : null;
+      return NextResponse.json(await getEventAvailability(event, requestId), { headers: { "Cache-Control": "no-store" } });
+    }
     const booking = body.action === "start"
       ? await startEventBooking(body, request.headers.get("authorization"))
       : await eventBookingStatus(body.slug, body.requestId, body);
