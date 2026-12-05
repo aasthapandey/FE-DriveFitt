@@ -7,7 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { formatTrialPrice } from "@/config/trialPass";
 import { RazorpayHostedCheckout } from "@/lib/razorpayHostedCheckout";
 import { bookingSessionKey, eventPath, type BookingStatus, type EventAvailability, type EventPageData } from "@/lib/events/shared";
-import { eventButton } from "./EventDetails";
+import { eventButton, EventRegistrationNotice } from "./EventDetails";
 import { bookingAvailability, bookingRequest } from "./bookingRequest";
 
 const inputClass = "min-h-10 w-full min-w-0 rounded-lg border border-[#333333] bg-white px-4 py-1.5 text-base text-[#0D0D0D] outline-none transition-colors focus:border-[#00DBDC] focus:ring-1 focus:ring-[#00DBDC] md:py-2";
@@ -70,7 +70,21 @@ export default function EventBookingForm({ event, availability = { remainingTick
   }, []);
 
   const { remainingTickets, heldTickets } = inventory;
-  const ticketLimit = remainingTickets === null ? event.maxTickets : Math.min(event.maxTickets, remainingTickets + heldTickets);
+  const availableTickets = remainingTickets === null ? null : remainingTickets + heldTickets;
+  const ticketLimit = Math.min(event.maxTickets, availableTickets ?? event.maxTickets);
+  const ticketCount = `${ticketLimit} ${ticketLimit === 1 ? "ticket" : "tickets"}`;
+  let ticketNotice = "";
+  if (ticketLimit === 0) {
+    ticketNotice = "This event is currently at capacity.";
+  } else if (quantity > ticketLimit) {
+    ticketNotice = `Only ${ticketCount} available. Reduce your selection to continue.`;
+  } else if (quantity === ticketLimit) {
+    ticketNotice = availableTickets === ticketLimit
+      ? `Ticket limit reached. Only ${ticketCount} available.`
+      : `Ticket limit reached. Up to ${ticketCount} per booking.`;
+  } else if (ticketLimit < event.maxTickets) {
+    ticketNotice = `Only ${ticketCount} available for this booking.`;
+  }
   const ready = Boolean(contact.name.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email.trim()) &&
     /^[6-9]\d{9}$/.test(contact.phone) && quantity > 0 && quantity <= ticketLimit && acceptTerms);
   const paid = event.pricePaise > 0;
@@ -182,14 +196,8 @@ export default function EventBookingForm({ event, availability = { remainingTick
   return (
     <>
       {remainingTickets === 0 && (
-        <div className="mb-4 rounded-xl border border-white/15 bg-[#171717] p-4 text-sm" role="status">
-          <p className="font-semibold">Currently at capacity</p>
-          <p className="mt-1 text-white/70">All tickets are booked or on hold.</p>
-          {!savedAttempt && (
-            <button type="button" onClick={() => void refreshAvailability()} className="mt-2 text-[#00DBDC] underline">
-              Check availability
-            </button>
-          )}
+        <div className={savedAttempt ? "mb-4" : undefined}>
+          <EventRegistrationNotice title="Currently at capacity" message="All tickets are booked or on hold." />
         </div>
       )}
       {remainingTickets !== null && remainingTickets > 0 && remainingTickets < 10 && (
@@ -232,12 +240,6 @@ export default function EventBookingForm({ event, availability = { remainingTick
               <div>
                 <p className="font-medium">Tickets</p>
                 <p className="mt-1 text-sm text-[#A8A8A8]">{paid ? unitPrice + " per ticket" : unitPrice}</p>
-                {ticketLimit < event.maxTickets && (
-                  <p className="mt-1 text-sm text-amber-100" role="status">
-                    {ticketLimit === 0 ? "This event is currently at capacity."
-                      : `Only ${ticketLimit} ${ticketLimit === 1 ? "ticket" : "tickets"} available for this booking.`}
-                  </p>
-                )}
               </div>
               {event.maxTickets > 1 ? (
                 <div role="group" aria-label="Number of tickets" className="flex items-center overflow-hidden rounded-lg border border-white/15 bg-[#151515]">
@@ -252,6 +254,9 @@ export default function EventBookingForm({ event, availability = { remainingTick
                   </button>
                 </div>
               ) : <span className="pr-1 font-semibold">1</span>}
+              <p className={ticketNotice ? "basis-full text-sm text-amber-100" : "sr-only"} role="status">
+                {ticketNotice}
+              </p>
             </div>
             <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
               <label className={labelClass + " sm:col-span-2"}>

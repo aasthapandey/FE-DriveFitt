@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Link from "next/link";
 import { formatTrialPrice } from "@/config/trialPass";
 import { eventCreative, formatEventSchedule, type EventPageData } from "@/lib/events/shared";
 
@@ -6,6 +7,18 @@ export const eventShell = "mx-auto w-full max-w-[1320px] px-5 sm:px-8 lg:px-12";
 export const eventPanel = "rounded-3xl border border-white/15 bg-gradient-to-b from-[#181818] to-[#0D0D0D] p-6 sm:p-8";
 export const eventHeading = "text-2xl font-semibold leading-7 tracking-[-1px] md:text-[40px] md:leading-[48px] md:tracking-[-2px]";
 export const eventButton = "inline-flex min-h-11 items-center justify-center rounded-lg border border-transparent bg-[#00DBDC] px-5 text-sm font-medium text-[#0D0D0D] transition-colors enabled:hover:border-[#00DBDC] enabled:hover:bg-transparent enabled:hover:text-[#00DBDC] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#00DBDC] md:min-h-[50px] md:text-base";
+
+export function EventRegistrationNotice({ title, message }: { title: string; message?: string }) {
+  return (
+    <section className="rounded-xl border border-white/15 bg-[#171717] p-4 md:p-5">
+      <h2 className="text-base font-semibold leading-6 tracking-tight md:text-lg">{title}</h2>
+      {message && <p className="mt-1 text-sm text-white/70">{message}</p>}
+      <Link href="/contact-us" className="mt-2 inline-block text-sm font-medium text-[#00DBDC] underline underline-offset-4 hover:text-[#65f3ef]">
+        Contact the club
+      </Link>
+    </section>
+  );
+}
 
 export function EventArtwork({ event, square = false }: { event: EventPageData; square?: boolean }) {
   const image = eventCreative(event.creativeId, event.revisionId === 0 && event.slug === "blitz-2-0");

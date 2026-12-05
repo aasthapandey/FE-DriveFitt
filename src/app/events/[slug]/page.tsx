@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import EventBookingForm from "@/components/Events/EventBookingForm";
-import EventDetails, { eventHeading, eventPanel, eventShell } from "@/components/Events/EventDetails";
+import EventDetails, { EventRegistrationNotice, eventShell } from "@/components/Events/EventDetails";
 import { isEventSlug } from "@/lib/events/shared";
 import { getEventAvailability, getPublicEvent } from "@/lib/events/store";
 import { eventCheckoutEnabled } from "@/lib/events/bookings";
@@ -40,12 +40,7 @@ export default async function EventPage({ params }: Props) {
           <EventBookingForm event={event} availability={availability} unavailable={unavailable} />
         )}
       >
-        {cancelled || closed ? (
-          <section className={eventPanel}>
-            <h2 className={eventHeading}>{cancelled ? "Event cancelled" : "Registration closed"}</h2>
-            <Link href="/contact-us" className="mt-5 inline-block text-[#65f3ef] underline">Contact the club</Link>
-          </section>
-        ) : null}
+        {(cancelled || closed) && <EventRegistrationNotice title={cancelled ? "Event cancelled" : "Registration closed"} />}
       </EventDetails>
     </main>
   );
