@@ -15,9 +15,7 @@ export async function getEventAdmin() {
     "SELECT checker FROM event_checkers WHERE admin_id = ?",
     [admin.id],
   );
-  const checker = rows[0]?.checker;
-  const isShikhar = checker === "shikhar" || /^shikhar(?:\s|$)/i.test(admin.name.trim());
-  return { ...admin, canMake: !isShikhar, canCheck: Boolean(checker) };
+  return { ...admin, canMake: true, canCheck: Boolean(rows[0]?.checker) };
 }
 
 type EventAdmin = NonNullable<Awaited<ReturnType<typeof getEventAdmin>>>;
