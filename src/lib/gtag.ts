@@ -1,3 +1,5 @@
+import { sendGTMEvent } from "@next/third-parties/google";
+
 export const GA_TRACKING_ID = process.env.NEXT_PUBLIC_GA_ID;
 
 declare global {
@@ -44,18 +46,25 @@ export const event = ({
   }
 };
 
-export const trackLogin = (method = "phone_otp") => {
-  if (typeof window !== "undefined" && window.gtag) {
-    window.gtag("event", "login", {
+const trackAuthSuccess = (action: "login" | "signup", method: string) => {
+  if (typeof window === "undefined") return;
+
+  try {
+    sendGTMEvent({
+      event: "auth_success",
+      auth_action: action,
       method,
     });
+    window.gtag?.("event", action === "signup" ? "sign_up" : "login", { method });
+  } catch {
+    console.warn("Could not record authentication analytics.");
   }
 };
 
+export const trackLogin = (method = "phone_otp") => {
+  trackAuthSuccess("login", method);
+};
+
 export const trackSignUp = (method = "phone") => {
-  if (typeof window !== "undefined" && window.gtag) {
-    window.gtag("event", "sign_up", {
-      method,
-    });
-  }
+  trackAuthSuccess("signup", method);
 };

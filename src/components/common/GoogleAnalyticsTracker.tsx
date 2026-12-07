@@ -9,8 +9,9 @@ function GoogleAnalyticsTrackerInner() {
   const searchParams = useSearchParams();
 
   useEffect(() => {
-    const url = pathname + searchParams.toString();
-    pageview(url);
+    const url = new URL(pathname, window.location.origin);
+    url.search = searchParams.toString();
+    pageview(url.href);
   }, [pathname, searchParams]);
 
   return null;

@@ -329,10 +329,10 @@ const PhoneNumberModal = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [isUserInfoModalOpen, setIsUserInfoModalOpen] = useState(false);
-  const [shouldTrackSignUp, setShouldTrackSignUp] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
   const handleVerifyRef = useRef<() => Promise<void>>();
   const hasAutoSubmittedRef = useRef(false);
+  const isVerifyingRef = useRef(false);
   const { login } = useAuth();
   const router = useRouter();
 
@@ -397,7 +397,6 @@ const PhoneNumberModal = ({
       setTimeLeft(59);
       setError(""); // Clear error when modal is closed
       setIsUserInfoModalOpen(false);
-      setShouldTrackSignUp(false);
       hasAutoSubmittedRef.current = false; // Reset auto-submit flag
     }
   }, [isOpen]);
@@ -479,7 +478,9 @@ const PhoneNumberModal = ({
   const handleVerify = useCallback(async () => {
     const otp = otpValues.join("");
 
-    if (otp.length === 4 && otpValues.every((val) => val !== "")) {
+    if (otp.length === 4 && otpValues.every((val) => val !== "") && !isVerifyingRef.current) {
+      isVerifyingRef.current = true;
+      hasAutoSubmittedRef.current = true;
       setIsLoading(true);
       setError("");
 
@@ -520,7 +521,6 @@ const PhoneNumberModal = ({
               console.log(
                 "PhoneNumberModal: User profile incomplete, opening UserInfoModal"
               );
-              setShouldTrackSignUp(false);
               setIsUserInfoModalOpen(true);
               return;
             }
@@ -567,14 +567,13 @@ const PhoneNumberModal = ({
                 "PhoneNumberModal: User has no membership, redirecting to membership page"
               );
               onClose();
-              router.push("/membership");
+              router.push("/membership?auth_action=login");
             }
           } else {
             setError("Login failed. Please try again.");
           }
         } else if (response.success && !response.data) {
           // User doesn't exist, open UserInfoModal for registration
-          setShouldTrackSignUp(true);
           setIsUserInfoModalOpen(true);
           // Don't close the modal yet - let UserInfoModal handle the flow
         } else {
@@ -589,6 +588,7 @@ const PhoneNumberModal = ({
         );
         // Don't reset flag on error - only reset when user changes OTP values
       } finally {
+        isVerifyingRef.current = false;
         setIsLoading(false);
       }
     }
@@ -751,14 +751,10 @@ const PhoneNumberModal = ({
       {!isUserInfoModalOpen && createPortal(modalContent, document.body)}
       <UserInfoModal
         isOpen={isUserInfoModalOpen}
-        onClose={() => {
-          setIsUserInfoModalOpen(false);
-          setShouldTrackSignUp(false);
-        }}
+        onClose={() => setIsUserInfoModalOpen(false)}
         isMobile={isMobile}
         phoneNumber={phoneNumber}
         onParentClose={onClose}
-        shouldTrackSignUp={shouldTrackSignUp}
       />
     </>
   );

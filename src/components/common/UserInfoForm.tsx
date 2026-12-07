@@ -1,15 +1,15 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Image from "next/image";
 import { useAuth } from "@/hooks/useAuth";
 import { trackSignUp } from "@/lib/gtag";
+import { registerUser } from "@/store/slices/authSlice";
 
 interface UserInfoFormProps {
   isMobile?: boolean;
   phoneNumber?: string;
   onParentClose?: () => void;
   onSuccess?: () => void; // Optional callback for successful registration
-  shouldTrackSignUp?: boolean;
 }
 
 const UserInfoForm = ({
@@ -17,7 +17,6 @@ const UserInfoForm = ({
   phoneNumber,
   onParentClose,
   onSuccess,
-  shouldTrackSignUp = false,
 }: UserInfoFormProps) => {
   const [formData, setFormData] = useState({
     name: "",
@@ -44,6 +43,7 @@ const UserInfoForm = ({
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
   const { register } = useAuth();
 
   // Set phone number from props
@@ -135,6 +135,7 @@ const UserInfoForm = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
 
     setMessageState({ type: null, text: "" });
 
@@ -159,6 +160,7 @@ const UserInfoForm = ({
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -174,15 +176,14 @@ const UserInfoForm = ({
       const result = await register(userData);
       console.log("UserInfoForm: Registration result:", result);
 
-      if (result.type === "auth/registerUser/fulfilled") {
-        if (shouldTrackSignUp) {
-          trackSignUp("phone");
-        }
+      const response = registerUser.fulfilled.match(result) ? result.payload : undefined;
+      if (response?.success && response.data?.token) {
+        trackSignUp();
 
         // Registration successful, redirect to membership page
         console.log(
           "UserInfoForm: Registration successful, payload:",
-          result.payload
+          response
         );
         setMessageState({
           type: "success",
@@ -216,15 +217,14 @@ const UserInfoForm = ({
           // Default behavior: Close parent modal and redirect to membership page
           setTimeout(() => {
             onParentClose?.(); // Close the PhoneNumberModal
-            window.location.href = "/membership";
+            window.location.href = "/membership?auth_action=signup";
           }, 500);
         }
       } else {
+        const message = typeof result.payload === "string" ? result.payload : response?.message;
         setMessageState({
           type: "error",
-          text:
-            (result.payload as string) ||
-            "Registration failed. Please try again.",
+          text: message || "Registration failed. Please try again.",
         });
       }
     } catch (error: unknown) {
@@ -237,6 +237,7 @@ const UserInfoForm = ({
             : "Server Down, Please try again later.",
       });
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
