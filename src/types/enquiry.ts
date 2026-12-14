@@ -32,6 +32,10 @@ export interface EnquiryStaffOption {
   name: string;
 }
 
+export type EnquiryStaffStep =
+  | { status: "awaiting_staff"; staff: EnquiryStaffOption[] }
+  | { status: "pending" | "synced" | "review" };
+
 export interface EnquirySource {
   id: number;
   label: string;

@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { executeQuery } from "@/lib/database";
 import { EXCLUDED_ENQUIRY_TEST_PHONE } from "@/lib/enquiryConfig";
-import { assignAndSyncEnquiry, readEnquiryStaffAssignment } from "@/lib/enquiryService";
-import { fetchYoactivEnquiryOptions } from "@/lib/yoactivService";
+import { readEnquiryStaffAssignment } from "@/lib/enquiryService";
 import { readEnquiryClassification } from "@/types/enquiry";
 import {
   ENQUIRY_ADMIN_COOKIE,
@@ -123,6 +122,7 @@ const listLeads = async (
       data: {
         leads: rows.map((row) => {
           const { enquiryType, customerType } = readEnquiryClassification(row.enquiry_type, row.customer_type);
+          const followUpStaff = readEnquiryStaffAssignment(row.crm_summary);
           return {
             id: row.id,
             name: row.name,
@@ -133,8 +133,8 @@ const listLeads = async (
             customerType: customerType?.label ?? "",
             source: row.source_label,
             submittedAt: row.submitted_at,
-            canAssignStaff: row.crm_status === "awaiting_staff",
-            followUpStaff: readEnquiryStaffAssignment(row.crm_summary),
+            awaitingStaff: row.crm_status === "awaiting_staff" && !followUpStaff,
+            followUpStaff,
           };
         }),
         pagination: { page: 1, pageSize: 1000, total: rows.length },
@@ -181,7 +181,7 @@ const exportLeads = async (
     "Email",
     "Gender",
     "Enquiry type",
-    "Customer type",
+    "Plan preference",
     "Lead source",
   ];
   const lines = [
@@ -227,16 +227,15 @@ export async function GET(request: NextRequest) {
     const view = request.nextUrl.searchParams.get("view") || "session";
     if (view === "list") return await listLeads(request, tokenPayload);
     if (view === "export") return exportLeads(request, tokenPayload);
+    if (view !== "session") {
+      return NextResponse.json({ success: false, message: "Invalid request." }, { status: 400, headers: noStoreHeaders });
+    }
     const admin = await getEnquiryAdminSession(token);
     if (!admin) {
       return NextResponse.json(
         { success: false, message: "Authentication required." },
         { status: 401, headers: noStoreHeaders },
       );
-    }
-    if (view === "staff") {
-      const options = await fetchYoactivEnquiryOptions();
-      return NextResponse.json({ success: true, data: options.staff }, { headers: noStoreHeaders });
     }
     return NextResponse.json(
       { success: true, data: { admin } },
@@ -248,39 +247,6 @@ export async function GET(request: NextRequest) {
       { success: false, message: "Unable to load the dashboard." },
       { status: 500, headers: noStoreHeaders },
     );
-  }
-}
-
-async function assignStaff(request: NextRequest, body: Record<string, unknown>) {
-  const admin = await getEnquiryAdminSession(request.cookies.get(ENQUIRY_ADMIN_COOKIE)?.value);
-  if (!admin) {
-    return NextResponse.json({ success: false, message: "Authentication required." }, { status: 401, headers: noStoreHeaders });
-  }
-
-  const { enquiryId, staffId } = body;
-  if (typeof enquiryId !== "number" || !Number.isSafeInteger(enquiryId) || enquiryId <= 0 ||
-      typeof staffId !== "number" || !Number.isSafeInteger(staffId) || staffId <= 0) {
-    return NextResponse.json({ success: false, message: "Choose a valid staff member." }, { status: 400, headers: noStoreHeaders });
-  }
-
-  try {
-    const result = await assignAndSyncEnquiry(enquiryId, staffId);
-    return NextResponse.json({ success: true, data: result }, { headers: noStoreHeaders });
-  } catch (error) {
-    const code = error instanceof Error ? error.message : "";
-    const messages: Record<string, string> = {
-      ENQUIRY_ASSIGNMENT_UNAVAILABLE: "This enquiry is already being handled. Refresh the list to see its current assignment.",
-      ENQUIRY_STAFF_UNAVAILABLE: "This staff member is no longer available. Refresh the list and choose another.",
-      YOACTIV_OPTIONS_UNAVAILABLE: "Unable to load YoActiv staff. Please try again.",
-      YOACTIV_ENQUIRY_MAPPING_UNAVAILABLE: "YoActiv is missing an option for this enquiry. Ask the club to check its CRM settings.",
-      YOACTIV_ENQUIRY_REJECTED: "YoActiv declined this enquiry. Check its details before trying again.",
-    };
-    if (!messages[code]) console.error("Enquiry staff assignment failed", { enquiryId, code: (error as { code?: string })?.code });
-    const status = code === "ENQUIRY_ASSIGNMENT_UNAVAILABLE" || code === "ENQUIRY_STAFF_UNAVAILABLE" ? 409 : 502;
-    return NextResponse.json({
-      success: false,
-      message: messages[code] || "Unable to confirm the assignment. Refresh the enquiry list.",
-    }, { status, headers: noStoreHeaders });
   }
 }
 
@@ -298,7 +264,6 @@ export async function POST(request: NextRequest) {
   }
 
   const action = typeof body.action === "string" ? body.action : "";
-  if (action === "assign_staff") return assignStaff(request, body);
   if (action === "logout") {
     const response = NextResponse.json(
       { success: true, message: "Signed out." },

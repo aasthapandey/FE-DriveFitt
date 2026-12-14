@@ -140,7 +140,7 @@ export async function POST(request: NextRequest) {
       },
       {
         status: result.duplicate ? 200 : 201,
-        headers: { "Server-Timing": `submit;dur=${durationMs.toFixed(1)}` },
+        headers: { "Cache-Control": "private, no-store", "Server-Timing": `submit;dur=${durationMs.toFixed(1)}` },
       },
     );
   } catch (error) {

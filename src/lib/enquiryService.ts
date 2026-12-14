@@ -18,6 +18,7 @@ import {
   EnquiryGender,
   EnquirySource,
   EnquiryStaffOption,
+  EnquiryStaffStep,
   EnquirySubmission,
   EnquiryVerificationPayload,
 } from "@/types/enquiry";
@@ -342,6 +343,8 @@ const verifySubmissionToken = (token: string) => {
 };
 
 interface CrmEnquiryRow {
+  id: number;
+  status: string;
   public_id: string;
   phone: string;
   name: string;
@@ -365,19 +368,40 @@ export function readEnquiryStaffAssignment(summary: string | null): EnquiryStaff
   }
 }
 
-export async function assignAndSyncEnquiry(enquiryId: number, staffId: number) {
+const createStaffAssignmentToken = (publicId: string, phone: string) =>
+  phone === EXCLUDED_ENQUIRY_TEST_PHONE ? null : jwt.sign(
+    { kind: "enquiry_staff_assignment", publicId },
+    getTokenSecret(),
+    { expiresIn: "10m" },
+  );
+
+export async function handleEnquiryStaffStep(token: string, staffId?: number): Promise<EnquiryStaffStep> {
+  let publicId: string;
+  try {
+    const payload = jwt.verify(token, getTokenSecret());
+    if (typeof payload === "string" || payload.kind !== "enquiry_staff_assignment" ||
+        typeof payload.publicId !== "string" || !isUuid(payload.publicId)) throw new Error();
+    publicId = payload.publicId;
+  } catch {
+    throw new Error("ENQUIRY_ASSIGNMENT_EXPIRED");
+  }
+
   const [enquiry] = await executeQuery<CrmEnquiryRow[]>(
-    `SELECT e.public_id, p.phone, e.name, e.email, e.gender, e.enquiry_type, e.customer_type,
+    `SELECT e.id, crm.status, e.public_id, p.phone, e.name, e.email, e.gender, e.enquiry_type, e.customer_type,
             e.source_label, e.submitted_at
      FROM enquiry_crm_sync AS crm
      INNER JOIN enquiries AS e ON e.id = crm.enquiry_id
      INNER JOIN enquiry_prospects AS p ON p.id = e.prospect_id
-     WHERE e.id = ? AND p.phone <> ? AND crm.provider = 'yoactiv' AND crm.status = 'awaiting_staff'`,
-    [enquiryId, EXCLUDED_ENQUIRY_TEST_PHONE],
+     WHERE e.public_id = ? AND p.phone <> ? AND crm.provider = 'yoactiv'`,
+    [publicId, EXCLUDED_ENQUIRY_TEST_PHONE],
   );
-  if (!enquiry) throw new Error("ENQUIRY_ASSIGNMENT_UNAVAILABLE");
+  if (enquiry?.status === "pending" || enquiry?.status === "synced" || enquiry?.status === "review") {
+    return { status: enquiry.status };
+  }
+  if (enquiry?.status !== "awaiting_staff") throw new Error("ENQUIRY_ASSIGNMENT_EXPIRED");
 
   const options = await fetchYoactivEnquiryOptions();
+  if (staffId === undefined) return { status: "awaiting_staff", staff: options.staff };
   const staff = options.staff.find((option) => option.id === staffId);
   if (!staff) throw new Error("ENQUIRY_STAFF_UNAVAILABLE");
 
@@ -392,14 +416,14 @@ export async function assignAndSyncEnquiry(enquiryId: number, staffId: number) {
     submittedAt: new Date(enquiry.submitted_at),
   }, staff, options);
 
-  // Claim the send once, even when two admins select staff at the same time.
+  // Claim the send once, even if the same enquiry is submitted twice.
   const claim = await executeQuery<ResultHeader>(
     `UPDATE enquiry_crm_sync
      SET status = 'pending', attempts = attempts + 1, last_error = NULL, response_summary = ?
      WHERE enquiry_id = ? AND provider = 'yoactiv' AND status = 'awaiting_staff'`,
-    [JSON.stringify({ followUpStaff: staff }), enquiryId],
+    [JSON.stringify({ followUpStaff: staff }), enquiry.id],
   );
-  if (claim.affectedRows !== 1) throw new Error("ENQUIRY_ASSIGNMENT_UNAVAILABLE");
+  if (claim.affectedRows !== 1) return { status: "pending" };
 
   const result = await createYoactivEnquiry(payload);
   const status = result.success ? "synced" : result.ambiguous ? "review" : "awaiting_staff";
@@ -412,12 +436,12 @@ export async function assignAndSyncEnquiry(enquiryId: number, staffId: number) {
       result.success ? null : result.message.slice(0, 1000),
       JSON.stringify({ ...JSON.parse(result.responseSummary), followUpStaff: staff }),
       result.success ? new Date() : null,
-      enquiryId,
+      enquiry.id,
     ],
   );
 
   if (status === "awaiting_staff") throw new Error("YOACTIV_ENQUIRY_REJECTED");
-  return { staff, needsReview: status === "review" };
+  return { status };
 }
 
 export const submitEnquiry = async (body: EnquirySubmission) => {
@@ -485,6 +509,7 @@ export const submitEnquiry = async (body: EnquirySubmission) => {
       enquiryId: publicId,
       submittedAt: submittedAt.toISOString(),
       duplicate: false,
+      staffAssignmentToken: createStaffAssignmentToken(publicId, verification.phone),
     };
   } catch (error) {
     await connection.rollback();
@@ -496,9 +521,9 @@ export const submitEnquiry = async (body: EnquirySubmission) => {
       const [existingRows] = await connection.execute(
         `SELECT public_id, submitted_at
          FROM enquiries
-         WHERE idempotency_key = ?
+         WHERE idempotency_key = ? AND consent_id = ?
          LIMIT 1`,
-        [body.idempotencyKey],
+        [body.idempotencyKey, verification.consentId],
       );
       const existing = (
         existingRows as Array<{ public_id: string; submitted_at: Date | string }>
@@ -508,6 +533,7 @@ export const submitEnquiry = async (body: EnquirySubmission) => {
           enquiryId: existing.public_id,
           submittedAt: new Date(existing.submitted_at).toISOString(),
           duplicate: true,
+          staffAssignmentToken: createStaffAssignmentToken(existing.public_id, verification.phone),
         };
       }
     }

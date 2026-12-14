@@ -2,12 +2,12 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { FormEvent, useEffect, useRef, useState } from "react";
-import { ENQUIRY_CUSTOMER_TYPES, ENQUIRY_TYPES, type EnquiryCustomerType, type EnquiryGender, type EnquirySource, type EnquiryType } from "@/types/enquiry";
+import { FormEvent, type ComponentPropsWithoutRef, useCallback, useEffect, useRef, useState } from "react";
+import { ENQUIRY_CUSTOMER_TYPES, ENQUIRY_TYPES, type EnquiryCustomerType, type EnquiryGender, type EnquirySource, type EnquiryStaffStep, type EnquiryType } from "@/types/enquiry";
 
-type Step = "phone" | "otp" | "details" | "success";
+type Step = "phone" | "otp" | "details" | "success" | "staff";
 
-const FORM_RESET_SECONDS = 4;
+const THANK_YOU_DISPLAY_MS = 4000;
 
 interface ApiResponse<T> {
   success: boolean;
@@ -18,8 +18,108 @@ interface ApiResponse<T> {
 const inputClass =
   "w-full rounded-lg border border-[#333333] bg-white px-4 py-2.5 text-sm text-[#0D0D0D] outline-none transition-colors placeholder:text-[#8A8A8A] focus:border-[#00DBDC]";
 
+const buttonClass =
+  "w-full rounded-lg border border-transparent bg-[#00DBDC] py-2.5 text-sm font-medium text-black transition-all hover:border-[#00DBDC] hover:bg-transparent hover:text-[#00DBDC] disabled:cursor-not-allowed disabled:opacity-50";
+
+const resetEnquiryForm = () => window.location.replace("/dfnewclient2026fc");
+
 const FieldError = ({ children }: { children?: string }) =>
   children ? <p className="mt-1 text-xs text-red-400">{children}</p> : null;
+
+function EnquirySelect(props: ComponentPropsWithoutRef<"select">) {
+  return (
+    <div className="relative">
+      <select {...props} className={`${inputClass} appearance-none pr-11 forced-colors:appearance-auto`} />
+      <span aria-hidden="true" className="pointer-events-none absolute right-4 top-1/2 h-2 w-2 -translate-y-3/4 rotate-45 border-b-2 border-r-2 border-[#555555] forced-colors:hidden" />
+    </div>
+  );
+}
+
+function StaffAssignment({ token }: { token: string }) {
+  const [assignment, setAssignment] = useState<EnquiryStaffStep | null>(null);
+  const [staffId, setStaffId] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [expired, setExpired] = useState(false);
+
+  const request = useCallback(async (selectedId?: number, signal?: AbortSignal) => {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/enquiries/staff", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, staffId: selectedId }),
+        signal,
+      });
+      const result = (await response.json().catch(() => null)) as ApiResponse<EnquiryStaffStep> | null;
+      if (signal?.aborted) return;
+      if (response.status === 401) setExpired(true);
+      if (!response.ok || !result?.success || !result.data) {
+        throw new Error(result?.message || "Unable to confirm the assignment. Please try again.");
+      }
+      if (result.data.status === "synced") {
+        resetEnquiryForm();
+        return;
+      }
+      setAssignment(result.data);
+      setStaffId("");
+    } catch (requestError) {
+      if (!signal?.aborted) setError(requestError instanceof Error ? requestError.message : "Unable to assign follow-up staff.");
+    } finally {
+      if (!signal?.aborted) setBusy(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void request(undefined, controller.signal);
+    return () => controller.abort();
+  }, [request]);
+
+  const staff = assignment?.status === "awaiting_staff" ? assignment.staff : null;
+  const review = assignment?.status === "review";
+  const pending = assignment?.status === "pending";
+
+  return (
+    <form className="space-y-5" onSubmit={(event) => {
+      event.preventDefault();
+      if (!busy && !expired && staff?.some((option) => option.id === Number(staffId))) void request(Number(staffId));
+    }}>
+      <div>
+        <h1 className="text-2xl font-semibold leading-7 tracking-[-1px] md:text-[40px] md:leading-[48px] md:tracking-[-2px]">Assign follow-up staff</h1>
+        <p className="mt-2 text-sm text-[#8A8A8A]">For the Drive FITT team</p>
+      </div>
+      {!review && !pending && !expired && (
+        <div>
+          <label htmlFor="enquiry-follow-up-staff" className="mb-1.5 block text-sm text-[#8A8A8A]">Follow-up staff</label>
+          <EnquirySelect id="enquiry-follow-up-staff" value={staffId} disabled={busy || !staff?.length} onChange={(event) => setStaffId(event.target.value)}>
+            <option value="">{busy && !staff ? "Loading staff…" : "Select staff"}</option>
+            {staff?.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+          </EnquirySelect>
+        </div>
+      )}
+      <div role="status" aria-live="polite">
+        <FieldError>{error || (staff?.length === 0 ? "No follow-up staff are available. The enquiry was saved." : "")}</FieldError>
+        {pending && <p className="text-sm text-[#B6B6B6]">The assignment is being processed.</p>}
+        {review && <p className="text-sm text-[#B6B6B6]">Staff selection was saved. Please check YoActiv to confirm receipt.</p>}
+      </div>
+      {staff && staff.length > 0 && !expired && (
+        <button type="submit" className={buttonClass} disabled={busy || !staffId}>{busy ? "Saving…" : "Assign & continue"}</button>
+      )}
+      {(error || pending || staff?.length === 0) && !expired && (
+        <button type="button" onClick={() => void request()} disabled={busy} className="text-sm text-[#00DBDC] hover:underline disabled:opacity-50">
+          {pending ? "Check assignment" : "Refresh staff list"}
+        </button>
+      )}
+      {(error || review || staff?.length === 0) && !busy && (
+        <button type="button" onClick={resetEnquiryForm} className={review || expired ? buttonClass : "block text-sm text-[#B6B6B6] hover:text-white"}>
+          Start next enquiry
+        </button>
+      )}
+    </form>
+  );
+}
 
 export default function EnquiryForm() {
   const [step, setStep] = useState<Step>("phone");
@@ -38,7 +138,7 @@ export default function EnquiryForm() {
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
-  const [resetSeconds, setResetSeconds] = useState(FORM_RESET_SECONDS);
+  const [staffAssignmentToken, setStaffAssignmentToken] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState("");
   const verificationInFlightRef = useRef(false);
 
@@ -60,23 +160,12 @@ export default function EnquiryForm() {
   useEffect(() => {
     if (step !== "success") return;
 
-    setResetSeconds(FORM_RESET_SECONDS);
-    const countdownTimer = window.setInterval(() => {
-      setResetSeconds((value) => Math.max(0, value - 1));
-    }, 1000);
-    const resetTimer = window.setTimeout(() => {
-      window.location.replace("/dfnewclient2026fc");
-    }, FORM_RESET_SECONDS * 1000);
-
-    return () => {
-      window.clearInterval(countdownTimer);
-      window.clearTimeout(resetTimer);
-    };
-  }, [step]);
-
-  const resetEnquiryForm = () => {
-    window.location.replace("/dfnewclient2026fc");
-  };
+    const timer = window.setTimeout(() => {
+      if (staffAssignmentToken) setStep("staff");
+      else resetEnquiryForm();
+    }, THANK_YOU_DISPLAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [step, staffAssignmentToken]);
 
   const sendOtp = async (resend: boolean) => {
     setError("");
@@ -176,7 +265,7 @@ export default function EnquiryForm() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setError("Enter a valid email address.");
     if (!gender) return setError("Select your gender.");
     if (!enquiryType) return setError("Select an enquiry type.");
-    if (!customerType) return setError("Select a customer type.");
+    if (!customerType) return setError("Select a plan preference.");
     if (!sourceId) return setError("Select how you heard about Drive FITT.");
 
     setIsLoading(true);
@@ -196,13 +285,11 @@ export default function EnquiryForm() {
           idempotencyKey,
         }),
       });
-      const result = (await response.json()) as ApiResponse<{
-        enquiryId: string;
-        submittedAt: string;
-      }>;
+      const result = (await response.json()) as ApiResponse<{ staffAssignmentToken?: string | null }>;
       if (!response.ok || !result.success || !result.data) {
         throw new Error(result.message || "Unable to submit your enquiry.");
       }
+      setStaffAssignmentToken(result.data.staffAssignmentToken ?? "");
       setStep("success");
     } catch (requestError) {
       setError(
@@ -212,9 +299,6 @@ export default function EnquiryForm() {
       setIsLoading(false);
     }
   };
-
-  const buttonClass =
-    "w-full rounded-lg border border-transparent bg-[#00DBDC] py-2.5 text-sm font-medium text-black transition-all hover:border-[#00DBDC] hover:bg-transparent hover:text-[#00DBDC] disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
     <main className="min-h-screen bg-[#0D0D0D] px-6 py-8 text-white md:px-[120px] md:py-10">
@@ -227,7 +311,7 @@ export default function EnquiryForm() {
 
         <div className="mx-auto max-w-[760px] rounded-[20px] bg-gradient-to-b from-[#333333] to-[#00DBDC] p-[2px] md:rounded-[40px]">
           <section className="rounded-[20px] bg-[#0D0D0D] p-5 md:rounded-[40px] md:p-12">
-            {step !== "success" && (
+            {step !== "success" && step !== "staff" && (
               <div className="mb-7 md:mb-10">
                 <p className="mb-2 text-xs font-medium uppercase tracking-[0.16em] text-[#00DBDC]">
                   {step === "details" ? "Step 2 of 2" : "Step 1 of 2"}
@@ -348,26 +432,26 @@ export default function EnquiryForm() {
                 <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
                   <div>
                     <label htmlFor="enquiry-type" className="mb-1.5 block text-sm text-[#8A8A8A]">Enquiry type</label>
-                    <select id="enquiry-type" value={enquiryType} onChange={(event) => setEnquiryType(event.target.value as EnquiryType | "")} className={inputClass}>
+                    <EnquirySelect id="enquiry-type" value={enquiryType} onChange={(event) => setEnquiryType(event.target.value as EnquiryType | "")}>
                       <option value="">Select an enquiry type</option>
                       {ENQUIRY_TYPES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-                    </select>
+                    </EnquirySelect>
                   </div>
                   <div>
-                    <label htmlFor="enquiry-customer-type" className="mb-1.5 block text-sm text-[#8A8A8A]">Customer type</label>
-                    <select id="enquiry-customer-type" value={customerType} onChange={(event) => setCustomerType(event.target.value as EnquiryCustomerType | "")} className={inputClass}>
-                      <option value="">Select a customer type</option>
+                    <label htmlFor="enquiry-plan-preference" className="mb-1.5 block text-sm text-[#8A8A8A]">Plan preference</label>
+                    <EnquirySelect id="enquiry-plan-preference" value={customerType} onChange={(event) => setCustomerType(event.target.value as EnquiryCustomerType | "")}>
+                      <option value="">Select a plan preference</option>
                       {ENQUIRY_CUSTOMER_TYPES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-                    </select>
+                    </EnquirySelect>
                   </div>
                 </div>
 
                 <div>
                   <label htmlFor="enquiry-source" className="mb-1.5 block text-sm text-[#8A8A8A]">How did you come to know about Drive FITT?</label>
-                  <select id="enquiry-source" value={sourceId} onChange={(event) => setSourceId(event.target.value)} className={inputClass}>
+                  <EnquirySelect id="enquiry-source" value={sourceId} onChange={(event) => setSourceId(event.target.value)}>
                     <option value="">Select a source</option>
                     {sources.map((source) => <option key={source.id} value={source.id}>{source.label}</option>)}
-                  </select>
+                  </EnquirySelect>
                 </div>
 
                 <FieldError>{error}</FieldError>
@@ -382,18 +466,17 @@ export default function EnquiryForm() {
                 <Image src="/images/success-tick.svg" alt="" width={56} height={56} className="mx-auto mb-5" />
                 <h1 className="text-2xl font-semibold md:text-[40px] md:leading-[48px]">Enquiry submitted</h1>
                 <p className="mx-auto mt-3 max-w-md text-sm text-[#8A8A8A] md:text-base">Thank you for your interest in Drive FITT. We&apos;re excited to be part of your fitness journey and look forward to helping you get started.</p>
-                <p className="mt-5 text-sm text-white">
-                  This form will reset for the next enquiry in {resetSeconds} second{resetSeconds === 1 ? "" : "s"}.
-                </p>
                 <button
                   type="button"
-                  onClick={resetEnquiryForm}
+                  onClick={() => staffAssignmentToken ? setStep("staff") : resetEnquiryForm()}
                   className="mt-5 rounded-lg border border-transparent bg-[#00DBDC] px-8 py-2.5 text-sm font-medium text-black transition-all hover:border-[#00DBDC] hover:bg-transparent hover:text-[#00DBDC]"
                 >
-                  Start new enquiry
+                  {staffAssignmentToken ? "Assign follow-up staff" : "Start next enquiry"}
                 </button>
               </div>
             )}
+
+            {step === "staff" && staffAssignmentToken && <StaffAssignment token={staffAssignmentToken} />}
           </section>
         </div>
       </div>
