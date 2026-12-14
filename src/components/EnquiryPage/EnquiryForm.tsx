@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { EnquiryGender, EnquirySource, EnquiryType } from "@/types/enquiry";
+import { ENQUIRY_CUSTOMER_TYPES, EnquiryGender, EnquirySource, EnquiryType } from "@/types/enquiry";
 
 type Step = "phone" | "otp" | "details" | "success";
 
@@ -342,17 +342,13 @@ export default function EnquiryForm() {
                   </div>
                 </fieldset>
 
-                <fieldset>
-                  <legend className="mb-2 text-sm text-[#8A8A8A]">Enquiry type</legend>
-                  <div className="grid grid-cols-2 gap-2">
-                    {([['walk_in', 'Walk-in'], ['appointment', 'Appointment']] as const).map(([value, label]) => (
-                      <label key={value} className={`cursor-pointer rounded-lg border px-4 py-2.5 text-center text-sm transition-colors ${enquiryType === value ? 'border-[#00DBDC] bg-[#00DBDC]/10 text-[#00DBDC]' : 'border-[#333333] bg-[#1D1D1D] text-[#8A8A8A]'}`}>
-                        <input type="radio" name="enquiryType" value={value} checked={enquiryType === value} onChange={() => setEnquiryType(value)} className="sr-only" />
-                        {label}
-                      </label>
-                    ))}
-                  </div>
-                </fieldset>
+                <div>
+                  <label htmlFor="enquiry-type" className="mb-1.5 block text-sm text-[#8A8A8A]">Enquiry type</label>
+                  <select id="enquiry-type" value={enquiryType} onChange={(event) => setEnquiryType(event.target.value as EnquiryType | "")} className={inputClass}>
+                    <option value="">Select an enquiry type</option>
+                    {ENQUIRY_CUSTOMER_TYPES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </div>
 
                 <div>
                   <label htmlFor="enquiry-source" className="mb-1.5 block text-sm text-[#8A8A8A]">How did you come to know about Drive FITT?</label>

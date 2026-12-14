@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { waitUntil } from "@vercel/functions";
 import {
   createEnquiryOtpChallenge,
   getActiveEnquirySources,
@@ -125,11 +124,7 @@ export async function POST(request: NextRequest) {
   if (body.action === "verify_otp") return verifyOtp(request, body);
 
   try {
-    const submission = await submitEnquiry(body as unknown as EnquirySubmission);
-    if (submission.backgroundSync) {
-      waitUntil(submission.backgroundSync());
-    }
-    const result = submission.result;
+    const result = await submitEnquiry(body as unknown as EnquirySubmission);
     const durationMs = performance.now() - startedAt;
     console.info("Enquiry submission completed", {
       enquiryId: result.enquiryId,

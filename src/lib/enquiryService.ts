@@ -7,14 +7,17 @@ import { EXCLUDED_ENQUIRY_TEST_PHONE } from "@/lib/enquiryConfig";
 import { otpService } from "@/lib/otpService";
 import { smsService } from "@/lib/smsService";
 import {
+  buildYoactivEnquiryPayload,
   createYoactivEnquiry,
+  fetchYoactivEnquiryOptions,
   fetchYoactivMemberByPhone,
-  type YoactivEnquiryInput,
 } from "@/lib/yoactivService";
 import { OTPPurpose } from "@/types/auth";
 import {
+  ENQUIRY_CUSTOMER_TYPES,
   EnquiryGender,
   EnquirySource,
+  EnquiryStaffOption,
   EnquirySubmission,
   EnquiryType,
   EnquiryVerificationPayload,
@@ -23,7 +26,6 @@ import {
 const TERMS_URL = "/terms";
 const TERMS_VERSION = process.env.ENQUIRY_TERMS_VERSION || "enquiry-2026-09";
 const OTP_EXPIRY_MINUTES = 5;
-const YOACTIV_EXCLUDED_TEST_PHONES = new Set([EXCLUDED_ENQUIRY_TEST_PHONE]);
 const DEV_SOURCES: EnquirySource[] = [
   ...[
     ["Social Media", "social-media"],
@@ -302,8 +304,8 @@ export const verifyEnquiryOtpChallenge = async ({
 };
 
 const validateSubmission = (body: EnquirySubmission) => {
-  const name = body.name?.trim();
-  const email = body.email?.trim().toLowerCase();
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const validName =
     Boolean(name) &&
     name.length >= 2 &&
@@ -311,7 +313,7 @@ const validateSubmission = (body: EnquirySubmission) => {
     !/[0-9<>()[\]{}\\/|@#$%^&*=+_~`!?;:"]/g.test(name);
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email || "") && email.length <= 254;
   const validGender: EnquiryGender[] = ["male", "female", "prefer_not_to_say"];
-  const validTypes: EnquiryType[] = ["walk_in", "appointment"];
+  const validTypes: EnquiryType[] = ["walk_in", "appointment", ...ENQUIRY_CUSTOMER_TYPES.map(({ value }) => value)];
 
   if (
     !validName ||
@@ -337,70 +339,7 @@ const verifySubmissionToken = (token: string) => {
   }
 };
 
-const syncEnquiryToYoactiv = async (
-  enquiryId: number,
-  input: YoactivEnquiryInput,
-) => {
-  try {
-    let syncInput = input;
-    if (!syncInput.sourceLabel) {
-      const sourceRows = await executeQuery<Array<{ source_label: string }>>(
-        `SELECT source_label FROM enquiries WHERE id = ? LIMIT 1`,
-        [enquiryId],
-      );
-      syncInput = {
-        ...syncInput,
-        sourceLabel: sourceRows[0]?.source_label || "Unknown",
-      };
-    }
-
-    await executeQuery(
-      `INSERT INTO enquiry_crm_sync (enquiry_id, provider, status)
-       VALUES (?, 'yoactiv', 'pending')
-       ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP`,
-      [enquiryId],
-    );
-    await executeQuery(
-      `UPDATE enquiry_crm_sync
-       SET attempts = attempts + 1, status = 'pending', last_error = NULL
-       WHERE enquiry_id = ?`,
-      [enquiryId],
-    );
-
-    const result = await createYoactivEnquiry(syncInput);
-    const status = result.success ? "synced" : result.ambiguous ? "review" : "failed";
-    await executeQuery(
-      `UPDATE enquiry_crm_sync
-       SET status = ?, last_error = ?, response_summary = ?, synced_at = ?
-       WHERE enquiry_id = ?`,
-      [
-        status,
-        result.success ? null : result.message.slice(0, 1000),
-        result.responseSummary,
-        result.success ? new Date() : null,
-        enquiryId,
-      ],
-    );
-
-    if (!result.success) {
-      console.error("YoActiv enquiry sync did not complete:", {
-        enquiryId: input.publicId,
-        status,
-        message: result.message,
-      });
-    }
-  } catch (error) {
-    // The local enquiry is already committed and must remain successful even if
-    // CRM tracking or delivery is unavailable.
-    console.error("Unable to process YoActiv enquiry sync:", {
-      enquiryId: input.publicId,
-      message: error instanceof Error ? error.message : "Unknown error",
-    });
-  }
-};
-
-interface FailedCrmEnquiryRow {
-  id: number;
+interface CrmEnquiryRow {
   public_id: string;
   phone: string;
   name: string;
@@ -411,76 +350,71 @@ interface FailedCrmEnquiryRow {
   submitted_at: Date | string;
 }
 
-export const retryFailedYoactivEnquiries = async (limit = 4) => {
-  const batchSize = Math.min(6, Math.max(1, Math.floor(limit)));
-  const candidates = await executeQuery<FailedCrmEnquiryRow[]>(
-    `SELECT e.id, e.public_id, p.phone, e.name, e.email, e.gender,
-            e.enquiry_type, e.source_label, e.submitted_at
-     FROM enquiry_crm_sync cs
-     INNER JOIN enquiries e ON e.id = cs.enquiry_id
-     INNER JOIN enquiry_prospects p ON p.id = e.prospect_id
-     WHERE cs.status = 'failed' AND p.phone <> ?
-     ORDER BY cs.updated_at ASC
-     LIMIT ${batchSize}`,
-    [EXCLUDED_ENQUIRY_TEST_PHONE],
-  );
-
-  if (!candidates.length) {
-    return { attempted: 0, synced: 0, failed: 0, review: 0, pending: 0, remaining: 0 };
+export function readEnquiryStaffAssignment(summary: string | null): EnquiryStaffOption | null {
+  if (!summary) return null;
+  try {
+    const { followUpStaff } = JSON.parse(summary) as { followUpStaff?: EnquiryStaffOption };
+    if (!followUpStaff || !Number.isSafeInteger(followUpStaff.id) || followUpStaff.id <= 0 ||
+        typeof followUpStaff.name !== "string" || !followUpStaff.name.trim()) return null;
+    return { id: followUpStaff.id, name: followUpStaff.name };
+  } catch {
+    return null;
   }
+}
 
-  const ids = candidates.map((candidate) => candidate.id);
-  const placeholders = ids.map(() => "?").join(",");
+export async function assignAndSyncEnquiry(enquiryId: number, staffId: number) {
+  const [enquiry] = await executeQuery<CrmEnquiryRow[]>(
+    `SELECT e.public_id, p.phone, e.name, e.email, e.gender, e.enquiry_type, e.source_label, e.submitted_at
+     FROM enquiry_crm_sync AS crm
+     INNER JOIN enquiries AS e ON e.id = crm.enquiry_id
+     INNER JOIN enquiry_prospects AS p ON p.id = e.prospect_id
+     WHERE e.id = ? AND p.phone <> ? AND crm.provider = 'yoactiv' AND crm.status = 'awaiting_staff'`,
+    [enquiryId, EXCLUDED_ENQUIRY_TEST_PHONE],
+  );
+  if (!enquiry) throw new Error("ENQUIRY_ASSIGNMENT_UNAVAILABLE");
+
+  const options = await fetchYoactivEnquiryOptions();
+  const staff = options.staff.find((option) => option.id === staffId);
+  if (!staff) throw new Error("ENQUIRY_STAFF_UNAVAILABLE");
+
+  const payload = buildYoactivEnquiryPayload({
+    publicId: enquiry.public_id,
+    phone: enquiry.phone,
+    name: enquiry.name,
+    email: enquiry.email,
+    gender: enquiry.gender,
+    enquiryType: enquiry.enquiry_type,
+    sourceLabel: enquiry.source_label,
+    submittedAt: new Date(enquiry.submitted_at),
+  }, staff, options);
+
+  // Claim the send once, even when two admins select staff at the same time.
+  const claim = await executeQuery<ResultHeader>(
+    `UPDATE enquiry_crm_sync
+     SET status = 'pending', attempts = attempts + 1, last_error = NULL, response_summary = ?
+     WHERE enquiry_id = ? AND provider = 'yoactiv' AND status = 'awaiting_staff'`,
+    [JSON.stringify({ followUpStaff: staff }), enquiryId],
+  );
+  if (claim.affectedRows !== 1) throw new Error("ENQUIRY_ASSIGNMENT_UNAVAILABLE");
+
+  const result = await createYoactivEnquiry(payload);
+  const status = result.success ? "synced" : result.ambiguous ? "review" : "awaiting_staff";
   await executeQuery(
     `UPDATE enquiry_crm_sync
-     SET status = 'pending', updated_at = CURRENT_TIMESTAMP
-     WHERE enquiry_id IN (${placeholders}) AND status = 'failed'`,
-    ids,
+     SET status = ?, last_error = ?, response_summary = ?, synced_at = ?
+     WHERE enquiry_id = ? AND provider = 'yoactiv' AND status = 'pending'`,
+    [
+      status,
+      result.success ? null : result.message.slice(0, 1000),
+      JSON.stringify({ ...JSON.parse(result.responseSummary), followUpStaff: staff }),
+      result.success ? new Date() : null,
+      enquiryId,
+    ],
   );
 
-  await Promise.all(
-    candidates.map((candidate) =>
-      syncEnquiryToYoactiv(candidate.id, {
-        publicId: candidate.public_id,
-        phone: candidate.phone,
-        name: candidate.name,
-        email: candidate.email,
-        gender: candidate.gender,
-        enquiryType: candidate.enquiry_type,
-        sourceLabel: candidate.source_label,
-        submittedAt: new Date(candidate.submitted_at),
-      }),
-    ),
-  );
-
-  const statuses = await executeQuery<Array<{ status: string; count: number }>>(
-    `SELECT status, COUNT(*) AS count
-     FROM enquiry_crm_sync
-     WHERE enquiry_id IN (${placeholders})
-     GROUP BY status`,
-    ids,
-  );
-  const counts = Object.fromEntries(
-    statuses.map((row) => [row.status, Number(row.count)]),
-  );
-  const remainingRows = await executeQuery<Array<{ count: number }>>(
-    `SELECT COUNT(*) AS count
-     FROM enquiry_crm_sync cs
-     INNER JOIN enquiries e ON e.id = cs.enquiry_id
-     INNER JOIN enquiry_prospects p ON p.id = e.prospect_id
-     WHERE cs.status = 'failed' AND p.phone <> ?`,
-    [EXCLUDED_ENQUIRY_TEST_PHONE],
-  );
-
-  return {
-    attempted: candidates.length,
-    synced: counts.synced || 0,
-    failed: counts.failed || 0,
-    review: counts.review || 0,
-    pending: counts.pending || 0,
-    remaining: Number(remainingRows[0]?.count || 0),
-  };
-};
+  if (status === "awaiting_staff") throw new Error("YOACTIV_ENQUIRY_REJECTED");
+  return { staff, needsReview: status === "review" };
+}
 
 export const submitEnquiry = async (body: EnquirySubmission) => {
   const { name, email } = validateSubmission(body);
@@ -488,14 +422,6 @@ export const submitEnquiry = async (body: EnquirySubmission) => {
 
   const pool = await getConnection();
   const connection = await pool.getConnection();
-  let enquiryDatabaseId = 0;
-  let syncInput: YoactivEnquiryInput | null = null;
-  let submissionResult: {
-    enquiryId: string;
-    submittedAt: string;
-    duplicate: boolean;
-  } | null = null;
-
   try {
     await connection.beginTransaction();
     const submittedAt = new Date();
@@ -542,19 +468,15 @@ export const submitEnquiry = async (body: EnquirySubmission) => {
     if ((enquiryResult as ResultHeader).affectedRows !== 1) {
       throw new Error("INVALID_SOURCE");
     }
-    enquiryDatabaseId = (enquiryResult as ResultHeader).insertId;
+    if (verification.phone !== EXCLUDED_ENQUIRY_TEST_PHONE) {
+      await connection.execute(
+        `INSERT INTO enquiry_crm_sync (enquiry_id, provider, status)
+         VALUES (?, 'yoactiv', 'awaiting_staff')`,
+        [(enquiryResult as ResultHeader).insertId],
+      );
+    }
     await connection.commit();
-    syncInput = {
-      publicId,
-      phone: verification.phone,
-      name,
-      email,
-      gender: body.gender,
-      enquiryType: body.enquiryType,
-      sourceLabel: "",
-      submittedAt,
-    };
-    submissionResult = {
+    return {
       enquiryId: publicId,
       submittedAt: submittedAt.toISOString(),
       duplicate: false,
@@ -578,12 +500,9 @@ export const submitEnquiry = async (body: EnquirySubmission) => {
       )[0];
       if (existing) {
         return {
-          result: {
-            enquiryId: existing.public_id,
-            submittedAt: new Date(existing.submitted_at).toISOString(),
-            duplicate: true,
-          },
-          backgroundSync: null,
+          enquiryId: existing.public_id,
+          submittedAt: new Date(existing.submitted_at).toISOString(),
+          duplicate: true,
         };
       }
     }
@@ -592,18 +511,4 @@ export const submitEnquiry = async (body: EnquirySubmission) => {
   } finally {
     connection.release();
   }
-
-  if (!submissionResult || !syncInput || !enquiryDatabaseId) {
-    throw new Error("INVALID_SUBMISSION");
-  }
-  const completedResult = submissionResult;
-  const completedSyncInput = syncInput;
-  const completedEnquiryId = enquiryDatabaseId;
-
-  return {
-    result: completedResult,
-    backgroundSync: YOACTIV_EXCLUDED_TEST_PHONES.has(completedSyncInput.phone)
-      ? null
-      : () => syncEnquiryToYoactiv(completedEnquiryId, completedSyncInput),
-  };
 };

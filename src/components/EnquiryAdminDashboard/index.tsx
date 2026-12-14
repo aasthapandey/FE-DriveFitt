@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import type { EnquiryStaffOption } from "@/types/enquiry";
 import AdminTabs from "./AdminTabs";
 
 interface Admin {
@@ -20,6 +21,8 @@ interface Lead {
   enquiryType: string;
   source: string;
   submittedAt: string;
+  canAssignStaff: boolean;
+  followUpStaff: EnquiryStaffOption | null;
 }
 
 interface DashboardData {
@@ -96,7 +99,12 @@ export default function EnquiryAdminDashboard() {
   const [to, setTo] = useState("");
   const [appliedFilters, setAppliedFilters] = useState({ search: "", from: "", to: "" });
   const [page, setPage] = useState(1);
+  const [staffOptions, setStaffOptions] = useState<EnquiryStaffOption[] | null>(null);
+  const [staffError, setStaffError] = useState("");
+  const [staffSelections, setStaffSelections] = useState<Record<number, string>>({});
+  const [savingLeadId, setSavingLeadId] = useState<number | null>(null);
   const verificationInFlight = useRef(false);
+  const assignmentInFlight = useRef(false);
 
   const loadLeads = useCallback(async () => {
     setLoading(true);
@@ -143,6 +151,63 @@ export default function EnquiryAdminDashboard() {
   useEffect(() => {
     if (screen === "dashboard") void loadLeads();
   }, [screen, loadLeads]);
+
+  useEffect(() => {
+    if (screen !== "dashboard") return;
+    const controller = new AbortController();
+    setStaffOptions(null);
+    setStaffError("");
+    fetch("/api/enquiry-admin?view=staff", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        const result = await readApiResponse<EnquiryStaffOption[]>(response);
+        if (!response.ok || !result.success || !result.data) throw new Error();
+        setStaffOptions(result.data);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setStaffOptions([]);
+        setStaffError("Unable to load follow-up staff. Refresh the page to try again.");
+      });
+    return () => controller.abort();
+  }, [screen]);
+
+  const assignStaff = async (enquiryId: number) => {
+    const staffId = Number(staffSelections[enquiryId]);
+    if (assignmentInFlight.current || !staffOptions?.some((staff) => staff.id === staffId)) return;
+    assignmentInFlight.current = true;
+    setSavingLeadId(enquiryId);
+    setError("");
+    try {
+      const response = await fetch("/api/enquiry-admin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "assign_staff", enquiryId, staffId }),
+      });
+      const result = await readApiResponse<{ staff: EnquiryStaffOption; needsReview: boolean }>(response);
+      if (response.status === 401) {
+        setAdmin(null);
+        setData(null);
+        setScreen("phone");
+        throw new Error("Your session expired. Please sign in again.");
+      }
+      if (!response.ok || !result.success || !result.data) {
+        throw new Error(result.message || "Unable to assign follow-up staff.");
+      }
+      const { staff, needsReview } = result.data;
+      setData((current) => current && {
+        ...current,
+        leads: current.leads.map((lead) => lead.id === enquiryId
+          ? { ...lead, followUpStaff: staff, canAssignStaff: false }
+          : lead),
+      });
+      if (needsReview) setError("Staff selection saved. Check this enquiry in YoActiv to confirm it was received.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Unable to assign follow-up staff.");
+    } finally {
+      setSavingLeadId(null);
+      assignmentInFlight.current = false;
+    }
+  };
 
   useEffect(() => {
     if (secondsLeft <= 0) return;
@@ -233,6 +298,7 @@ export default function EnquiryAdminDashboard() {
     }).catch(() => undefined);
     setAdmin(null);
     setData(null);
+    setStaffSelections({});
     setOtp("");
     setPhone("");
     setScreen("phone");
@@ -408,7 +474,7 @@ export default function EnquiryAdminDashboard() {
           <div>
             <p className="mb-2 text-xs font-medium uppercase tracking-[0.16em] text-[#00DBDC]">Admin</p>
             <h1 className="text-3xl font-semibold tracking-[-1.5px] md:text-[40px]">Enquiry leads</h1>
-            <p className="mt-2 text-sm text-[#8A8A8A]">Read-only view of enquiries submitted through the website.</p>
+            <p className="mt-2 text-sm text-[#8A8A8A]">Assign follow-up staff to send new website enquiries to YoActiv.</p>
           </div>
           <a href={exportUrl()} className={`${buttonClass} text-center`}>Export CSV</a>
         </div>
@@ -442,11 +508,13 @@ export default function EnquiryAdminDashboard() {
           <button type="button" onClick={clearFilters} className="rounded-lg border border-white/20 px-5 py-2.5 text-sm hover:border-white/40">Clear</button>
         </form>
 
-        {error && <div className="mb-5 rounded-lg border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{error}</div>}
+        {(error || (data?.leads.some((lead) => lead.canAssignStaff) && staffError)) && (
+          <div role="alert" className="mb-5 rounded-lg border border-red-400/30 bg-red-400/10 px-4 py-3 text-sm text-red-300">{error || staffError}</div>
+        )}
 
         <section className="overflow-hidden rounded-xl border border-white/10 bg-[#151515]">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] border-collapse text-left text-sm">
+            <table className="w-full min-w-[1080px] border-collapse text-left text-sm">
               <thead className="border-b border-white/10 bg-white/[0.03] text-xs uppercase tracking-[0.06em] text-[#8A8A8A]">
                 <tr>
                   <th className="px-4 py-3 font-medium">Submitted</th>
@@ -455,11 +523,12 @@ export default function EnquiryAdminDashboard() {
                   <th className="px-4 py-3 font-medium">Gender</th>
                   <th className="px-4 py-3 font-medium">Type</th>
                   <th className="px-4 py-3 font-medium">Source</th>
+                  <th className="px-4 py-3 font-medium">Follow-up staff</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/10">
                 {loading && !data ? (
-                  <tr><td colSpan={6} className="px-4 py-12 text-center text-[#8A8A8A]">Loading enquiries...</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-12 text-center text-[#8A8A8A]">Loading enquiries...</td></tr>
                 ) : data?.leads.length ? (
                   data.leads.map((lead) => (
                     <tr key={lead.id} className="hover:bg-white/[0.025]">
@@ -469,10 +538,37 @@ export default function EnquiryAdminDashboard() {
                       <td className="whitespace-nowrap px-4 py-4 text-[#B6B6B6]">{formatLabel(lead.gender)}</td>
                       <td className="whitespace-nowrap px-4 py-4 text-[#B6B6B6]">{formatLabel(lead.enquiryType)}</td>
                       <td className="whitespace-nowrap px-4 py-4 text-[#B6B6B6]">{lead.source}</td>
+                      <td className="min-w-48 px-4 py-4 text-[#B6B6B6]">
+                        {lead.canAssignStaff ? (
+                          <div className="grid gap-2">
+                            <select
+                              aria-label={`Follow-up staff for ${lead.name}`}
+                              className={inputClass}
+                              value={staffSelections[lead.id] ?? ""}
+                              disabled={!staffOptions?.length || savingLeadId !== null}
+                              onChange={(event) => {
+                                const value = event.target.value;
+                                setStaffSelections((current) => ({ ...current, [lead.id]: value }));
+                              }}
+                            >
+                              <option value="">{staffOptions === null ? "Loading staff…" : staffOptions.length ? "Select staff" : "No staff available"}</option>
+                              {staffOptions?.map((staff) => <option key={staff.id} value={staff.id}>{staff.name}</option>)}
+                            </select>
+                            <button
+                              type="button"
+                              className={`${buttonClass} justify-self-start px-3 py-1.5 text-xs`}
+                              disabled={!staffOptions?.length || !staffSelections[lead.id] || savingLeadId !== null}
+                              onClick={() => void assignStaff(lead.id)}
+                            >
+                              {savingLeadId === lead.id ? "Sending…" : "Assign & send"}
+                            </button>
+                          </div>
+                        ) : (lead.followUpStaff?.name || "—")}
+                      </td>
                     </tr>
                   ))
                 ) : (
-                  <tr><td colSpan={6} className="px-4 py-12 text-center text-[#8A8A8A]">No enquiries found.</td></tr>
+                  <tr><td colSpan={7} className="px-4 py-12 text-center text-[#8A8A8A]">No enquiries found.</td></tr>
                 )}
               </tbody>
             </table>

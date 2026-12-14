@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { waitUntil } from "@vercel/functions";
 import { executeQuery } from "@/lib/database";
 import { EXCLUDED_ENQUIRY_TEST_PHONE } from "@/lib/enquiryConfig";
+import { assignAndSyncEnquiry, readEnquiryStaffAssignment } from "@/lib/enquiryService";
+import { fetchYoactivEnquiryOptions } from "@/lib/yoactivService";
 import {
   ENQUIRY_ADMIN_COOKIE,
   ENQUIRY_ADMIN_SESSION_SECONDS,
@@ -25,6 +27,11 @@ interface LeadRow {
   enquiry_type: string;
   source_label: string;
   submitted_at: Date | string;
+}
+
+interface AssignableLeadRow extends LeadRow {
+  crm_status: string | null;
+  crm_summary: string | null;
 }
 
 const noStoreHeaders = { "Cache-Control": "private, no-store, max-age=0" };
@@ -81,12 +88,13 @@ const listLeads = async (
   const filters = parseFilters(request);
   const where = buildWhere(filters);
   const filterSql = where.sql ? `AND ${where.sql.slice("WHERE ".length)}` : "";
-  const rows = await executeQuery<LeadRow[]>(
+  const rows = await executeQuery<AssignableLeadRow[]>(
     `SELECT e.id, e.name, p.phone, e.email, e.gender, e.enquiry_type,
-            e.source_label, e.submitted_at
+            e.source_label, e.submitted_at, crm.status AS crm_status, crm.response_summary AS crm_summary
      FROM enquiry_admin_users a
      CROSS JOIN enquiries e
      INNER JOIN enquiry_prospects p ON p.id = e.prospect_id
+     LEFT JOIN enquiry_crm_sync crm ON crm.enquiry_id = e.id AND crm.provider = 'yoactiv'
      WHERE a.id = ? AND a.phone = ? AND a.active = TRUE
        AND a.last_login_at = ?
        AND p.phone <> ?
@@ -120,6 +128,8 @@ const listLeads = async (
           enquiryType: row.enquiry_type,
           source: row.source_label,
           submittedAt: row.submitted_at,
+          canAssignStaff: row.crm_status === "awaiting_staff",
+          followUpStaff: readEnquiryStaffAssignment(row.crm_summary),
         })),
         pagination: { page: 1, pageSize: 1000, total: rows.length },
         summary: {
@@ -206,7 +216,7 @@ export async function GET(request: NextRequest) {
     }
 
     const view = request.nextUrl.searchParams.get("view") || "session";
-    if (view === "list") return listLeads(request, tokenPayload);
+    if (view === "list") return await listLeads(request, tokenPayload);
     if (view === "export") return exportLeads(request, tokenPayload);
     const admin = await getEnquiryAdminSession(token);
     if (!admin) {
@@ -214,6 +224,10 @@ export async function GET(request: NextRequest) {
         { success: false, message: "Authentication required." },
         { status: 401, headers: noStoreHeaders },
       );
+    }
+    if (view === "staff") {
+      const options = await fetchYoactivEnquiryOptions();
+      return NextResponse.json({ success: true, data: options.staff }, { headers: noStoreHeaders });
     }
     return NextResponse.json(
       { success: true, data: { admin } },
@@ -228,10 +242,45 @@ export async function GET(request: NextRequest) {
   }
 }
 
+async function assignStaff(request: NextRequest, body: Record<string, unknown>) {
+  const admin = await getEnquiryAdminSession(request.cookies.get(ENQUIRY_ADMIN_COOKIE)?.value);
+  if (!admin) {
+    return NextResponse.json({ success: false, message: "Authentication required." }, { status: 401, headers: noStoreHeaders });
+  }
+
+  const { enquiryId, staffId } = body;
+  if (typeof enquiryId !== "number" || !Number.isSafeInteger(enquiryId) || enquiryId <= 0 ||
+      typeof staffId !== "number" || !Number.isSafeInteger(staffId) || staffId <= 0) {
+    return NextResponse.json({ success: false, message: "Choose a valid staff member." }, { status: 400, headers: noStoreHeaders });
+  }
+
+  try {
+    const result = await assignAndSyncEnquiry(enquiryId, staffId);
+    return NextResponse.json({ success: true, data: result }, { headers: noStoreHeaders });
+  } catch (error) {
+    const code = error instanceof Error ? error.message : "";
+    const messages: Record<string, string> = {
+      ENQUIRY_ASSIGNMENT_UNAVAILABLE: "This enquiry is already being handled. Refresh the list to see its current assignment.",
+      ENQUIRY_STAFF_UNAVAILABLE: "This staff member is no longer available. Refresh the list and choose another.",
+      YOACTIV_OPTIONS_UNAVAILABLE: "Unable to load YoActiv staff. Please try again.",
+      YOACTIV_ENQUIRY_MAPPING_UNAVAILABLE: "YoActiv is missing an option for this enquiry. Ask the club to check its CRM settings.",
+      YOACTIV_ENQUIRY_REJECTED: "YoActiv declined this enquiry. Check its details before trying again.",
+    };
+    if (!messages[code]) console.error("Enquiry staff assignment failed", { enquiryId, code: (error as { code?: string })?.code });
+    const status = code === "ENQUIRY_ASSIGNMENT_UNAVAILABLE" || code === "ENQUIRY_STAFF_UNAVAILABLE" ? 409 : 502;
+    return NextResponse.json({
+      success: false,
+      message: messages[code] || "Unable to confirm the assignment. Refresh the enquiry list.",
+    }, { status, headers: noStoreHeaders });
+  }
+}
+
 export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
+    const value: unknown = await request.json();
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_REQUEST");
+    body = value as Record<string, unknown>;
   } catch {
     return NextResponse.json(
       { success: false, message: "Invalid request." },
@@ -240,6 +289,7 @@ export async function POST(request: NextRequest) {
   }
 
   const action = typeof body.action === "string" ? body.action : "";
+  if (action === "assign_staff") return assignStaff(request, body);
   if (action === "logout") {
     const response = NextResponse.json(
       { success: true, message: "Signed out." },

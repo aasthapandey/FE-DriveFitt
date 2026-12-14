@@ -1,3 +1,5 @@
+import { ENQUIRY_CUSTOMER_TYPES, type EnquiryStaffOption, type EnquiryType } from "@/types/enquiry";
+
 const YOACTIV_BASE_URL = "https://api.yoactiv.com";
 const DEFAULT_SERVICE_ID = 44354;
 const DEFAULT_CUSTOMER_TYPE_ID = 1;
@@ -19,7 +21,7 @@ export interface YoactivEnquiryInput {
   name: string;
   email: string;
   gender: "male" | "female" | "prefer_not_to_say";
-  enquiryType: "walk_in" | "appointment";
+  enquiryType: EnquiryType;
   sourceLabel: string;
   submittedAt: Date;
 }
@@ -148,6 +150,34 @@ export const isYoactivConfigured = () => {
   return Boolean(config.apiKey && config.branchId);
 };
 
+const readOptions = (values: unknown, idKey: string, nameKey: string) => {
+  const options = new Map<number, { id: number; name: string }>();
+  if (!Array.isArray(values)) throw new Error("YOACTIV_OPTIONS_UNAVAILABLE");
+  for (const value of values) {
+    if (!isRecord(value)) continue;
+    const id = Number(asString(value[idKey]));
+    const name = asString(value[nameKey]);
+    if (Number.isSafeInteger(id) && id > 0 && name) options.set(id, { id, name });
+  }
+  return Array.from(options.values());
+};
+
+export const fetchYoactivEnquiryOptions = async () => {
+  if (!isYoactivConfigured()) throw new Error("YOACTIV_OPTIONS_UNAVAILABLE");
+  const result = await request("/Enquiry/GetEnquiryOptions", {});
+  if (result.type !== "response" || result.httpStatus !== 200 || !isRecord(result.data.Data)) {
+    throw new Error("YOACTIV_OPTIONS_UNAVAILABLE");
+  }
+
+  const data = result.data.Data;
+  return {
+    leadSources: readOptions(data.Lead_source, "Value", "Text"),
+    enquiryTypes: readOptions(data.Enquiry_Type, "Value", "Text"),
+    customerTypes: readOptions(data.Customer_Type, "Value", "Text"),
+    staff: readOptions(data.Staff, "ID", "Staff"),
+  };
+};
+
 export async function fetchYoactivServiceVariation(serviceId: number, variationId: number) {
   if (!isYoactivConfigured()) throw new Error("YoActiv credentials are not configured.");
 
@@ -198,21 +228,27 @@ export const fetchYoactivMemberByPhone = async (
   };
 };
 
-export const createYoactivEnquiry = async (
+export const buildYoactivEnquiryPayload = (
   input: YoactivEnquiryInput,
-): Promise<YoactivSyncResult> => {
-  if (!isYoactivConfigured()) {
-    const message = "YoActiv credentials are not configured";
-    return {
-      success: false,
-      ambiguous: false,
-      message,
-      responseSummary: responseSummary(undefined, "", message),
-    };
-  }
-
+  staff: EnquiryStaffOption,
+  options: Awaited<ReturnType<typeof fetchYoactivEnquiryOptions>>,
+) => {
   const config = getConfig();
-  const requestedType = input.enquiryType === "walk_in" ? "Walk-in" : "Appointment";
+  const findOption = (list: { id: number; name: string }[], name: string) =>
+    list.find((option) => option.name.toLowerCase() === name.toLowerCase());
+  const customerType = ENQUIRY_CUSTOMER_TYPES.find((type) => type.value === input.enquiryType);
+  const requestedType = customerType?.label ?? (input.enquiryType === "walk_in" ? "Walk-in" : "Appointment");
+  const sourceLabel = input.sourceLabel.toLowerCase() === "walk-by" ? "Walk-in" : input.sourceLabel;
+  const leadSource = findOption(options.leadSources, sourceLabel)
+    ?? findOption(options.leadSources, "Others")
+    ?? options.leadSources.find((source) => source.id === config.leadSourceId);
+  const enquiryType = input.enquiryType === "appointment"
+    ? findOption(options.enquiryTypes, "Website") ?? options.enquiryTypes.find((type) => type.id === config.enquiryTypeId)
+    : findOption(options.enquiryTypes, "Walk-in");
+  const customer = customerType ? findOption(options.customerTypes, customerType.label)
+    : options.customerTypes.find((type) => type.id === config.customerTypeId);
+  if (!leadSource || !enquiryType || !customer) throw new Error("YOACTIV_ENQUIRY_MAPPING_UNAVAILABLE");
+
   const message = [
     "Drive FITT website enquiry",
     `Requested type: ${requestedType}`,
@@ -220,7 +256,7 @@ export const createYoactivEnquiry = async (
     `Local reference: ${input.publicId}`,
   ].join("\n");
 
-  const response = await request("/Enquiry/SaveEnquiry", {
+  return {
     Mail: input.email,
     Country_Code: "+91",
     Mobile: input.phone.replace(/^\+91/, ""),
@@ -235,13 +271,19 @@ export const createYoactivEnquiry = async (
     Emergency_contact_Relationship: "",
     "Follow-up_Date": "",
     Message: message,
-    Lead_source: String(config.leadSourceId),
-    Customer_Type: String(config.customerTypeId),
-    Enquiry_Type: String(config.enquiryTypeId),
-    "Follow-up_Staff": "",
+    Lead_source: String(leadSource.id),
+    Customer_Type: String(customer.id),
+    Enquiry_Type: String(enquiryType.id),
+    "Follow-up_Staff": String(staff.id),
     Trial_Staff: "",
     Trial_DateTime: "",
-  });
+  };
+};
+
+export const createYoactivEnquiry = async (
+  payload: ReturnType<typeof buildYoactivEnquiryPayload>,
+): Promise<YoactivSyncResult> => {
+  const response = await request("/Enquiry/SaveEnquiry", payload);
 
   if (response.type === "network_error") {
     return {
@@ -258,11 +300,13 @@ export const createYoactivEnquiry = async (
     response.httpStatus >= 200 &&
     response.httpStatus < 300 &&
     !apiError &&
-    /enquiry details added|success/i.test(apiMessage);
+    /\benquiry details added\b|^success(?:ful(?:ly)?)?[.!]?$/i.test(apiMessage);
 
   return {
     success,
-    ambiguous: response.httpStatus >= 500,
+    ambiguous: response.httpStatus === 408 || response.httpStatus >= 500 ||
+      /already exists/i.test(`${apiError} ${apiMessage}`) ||
+      (!success && !apiError && response.httpStatus >= 200 && response.httpStatus < 300),
     httpStatus: response.httpStatus,
     message: success
       ? apiMessage || "Enquiry synced"

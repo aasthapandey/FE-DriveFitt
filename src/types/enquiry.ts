@@ -1,5 +1,18 @@
 export type EnquiryGender = "male" | "female" | "prefer_not_to_say";
-export type EnquiryType = "walk_in" | "appointment";
+export const ENQUIRY_CUSTOMER_TYPES = [
+  { value: "self", label: "Self" },
+  { value: "group", label: "Group" },
+  { value: "couple", label: "Couple" },
+  { value: "youth", label: "Youth" },
+  { value: "kids", label: "Kids" },
+] as const;
+
+export type EnquiryType = "walk_in" | "appointment" | (typeof ENQUIRY_CUSTOMER_TYPES)[number]["value"];
+
+export interface EnquiryStaffOption {
+  id: number;
+  name: string;
+}
 
 export interface EnquirySource {
   id: number;
