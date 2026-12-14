@@ -4,6 +4,7 @@ import { executeQuery } from "@/lib/database";
 import { EXCLUDED_ENQUIRY_TEST_PHONE } from "@/lib/enquiryConfig";
 import { assignAndSyncEnquiry, readEnquiryStaffAssignment } from "@/lib/enquiryService";
 import { fetchYoactivEnquiryOptions } from "@/lib/yoactivService";
+import { readEnquiryClassification } from "@/types/enquiry";
 import {
   ENQUIRY_ADMIN_COOKIE,
   ENQUIRY_ADMIN_SESSION_SECONDS,
@@ -25,6 +26,7 @@ interface LeadRow {
   email: string;
   gender: string;
   enquiry_type: string;
+  customer_type: string | null;
   source_label: string;
   submitted_at: Date | string;
 }
@@ -89,7 +91,7 @@ const listLeads = async (
   const where = buildWhere(filters);
   const filterSql = where.sql ? `AND ${where.sql.slice("WHERE ".length)}` : "";
   const rows = await executeQuery<AssignableLeadRow[]>(
-    `SELECT e.id, e.name, p.phone, e.email, e.gender, e.enquiry_type,
+    `SELECT e.id, e.name, p.phone, e.email, e.gender, e.enquiry_type, e.customer_type,
             e.source_label, e.submitted_at, crm.status AS crm_status, crm.response_summary AS crm_summary
      FROM enquiry_admin_users a
      CROSS JOIN enquiries e
@@ -119,18 +121,22 @@ const listLeads = async (
     {
       success: true,
       data: {
-        leads: rows.map((row) => ({
-          id: row.id,
-          name: row.name,
-          phone: row.phone,
-          email: row.email,
-          gender: row.gender,
-          enquiryType: row.enquiry_type,
-          source: row.source_label,
-          submittedAt: row.submitted_at,
-          canAssignStaff: row.crm_status === "awaiting_staff",
-          followUpStaff: readEnquiryStaffAssignment(row.crm_summary),
-        })),
+        leads: rows.map((row) => {
+          const { enquiryType, customerType } = readEnquiryClassification(row.enquiry_type, row.customer_type);
+          return {
+            id: row.id,
+            name: row.name,
+            phone: row.phone,
+            email: row.email,
+            gender: row.gender,
+            enquiryType: enquiryType?.label ?? "",
+            customerType: customerType?.label ?? "",
+            source: row.source_label,
+            submittedAt: row.submitted_at,
+            canAssignStaff: row.crm_status === "awaiting_staff",
+            followUpStaff: readEnquiryStaffAssignment(row.crm_summary),
+          };
+        }),
         pagination: { page: 1, pageSize: 1000, total: rows.length },
         summary: {
           total: rows.length,
@@ -149,7 +155,7 @@ const exportLeads = async (
   const where = buildWhere(parseFilters(request));
   const filterSql = where.sql ? `AND ${where.sql.slice("WHERE ".length)}` : "";
   const rows = await executeQuery<LeadRow[]>(
-    `SELECT e.id, e.name, p.phone, e.email, e.gender, e.enquiry_type,
+    `SELECT e.id, e.name, p.phone, e.email, e.gender, e.enquiry_type, e.customer_type,
             e.source_label, e.submitted_at
      FROM enquiry_admin_users a
      CROSS JOIN enquiries e
@@ -175,23 +181,26 @@ const exportLeads = async (
     "Email",
     "Gender",
     "Enquiry type",
+    "Customer type",
     "Lead source",
   ];
   const lines = [
     headings.map(csvCell).join(","),
-    ...rows.map((row) =>
-      [
+    ...rows.map((row) => {
+      const { enquiryType, customerType } = readEnquiryClassification(row.enquiry_type, row.customer_type);
+      return [
         row.submitted_at,
         row.name,
         row.phone,
         row.email,
         row.gender,
-        row.enquiry_type,
+        enquiryType?.value,
+        customerType?.value,
         row.source_label,
       ]
         .map(csvCell)
-        .join(","),
-    ),
+        .join(",");
+    }),
   ];
   return new NextResponse(`\uFEFF${lines.join("\r\n")}`, {
     headers: {

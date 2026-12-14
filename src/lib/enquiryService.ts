@@ -14,12 +14,11 @@ import {
 } from "@/lib/yoactivService";
 import { OTPPurpose } from "@/types/auth";
 import {
-  ENQUIRY_CUSTOMER_TYPES,
+  readEnquiryClassification,
   EnquiryGender,
   EnquirySource,
   EnquiryStaffOption,
   EnquirySubmission,
-  EnquiryType,
   EnquiryVerificationPayload,
 } from "@/types/enquiry";
 
@@ -313,13 +312,16 @@ const validateSubmission = (body: EnquirySubmission) => {
     !/[0-9<>()[\]{}\\/|@#$%^&*=+_~`!?;:"]/g.test(name);
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email || "") && email.length <= 254;
   const validGender: EnquiryGender[] = ["male", "female", "prefer_not_to_say"];
-  const validTypes: EnquiryType[] = ["walk_in", "appointment", ...ENQUIRY_CUSTOMER_TYPES.map(({ value }) => value)];
+  const classification = readEnquiryClassification(body.enquiryType, body.customerType ?? null);
+  const validClassification = body.customerType === undefined
+    ? classification.enquiryType || classification.customerType
+    : classification.enquiryType && classification.customerType;
 
   if (
     !validName ||
     !validEmail ||
     !validGender.includes(body.gender) ||
-    !validTypes.includes(body.enquiryType) ||
+    !validClassification ||
     !Number.isInteger(body.sourceId) ||
     !isUuid(body.idempotencyKey) ||
     !body.verificationToken
@@ -345,7 +347,8 @@ interface CrmEnquiryRow {
   name: string;
   email: string;
   gender: EnquiryGender;
-  enquiry_type: EnquiryType;
+  enquiry_type: string;
+  customer_type: string | null;
   source_label: string;
   submitted_at: Date | string;
 }
@@ -364,7 +367,8 @@ export function readEnquiryStaffAssignment(summary: string | null): EnquiryStaff
 
 export async function assignAndSyncEnquiry(enquiryId: number, staffId: number) {
   const [enquiry] = await executeQuery<CrmEnquiryRow[]>(
-    `SELECT e.public_id, p.phone, e.name, e.email, e.gender, e.enquiry_type, e.source_label, e.submitted_at
+    `SELECT e.public_id, p.phone, e.name, e.email, e.gender, e.enquiry_type, e.customer_type,
+            e.source_label, e.submitted_at
      FROM enquiry_crm_sync AS crm
      INNER JOIN enquiries AS e ON e.id = crm.enquiry_id
      INNER JOIN enquiry_prospects AS p ON p.id = e.prospect_id
@@ -383,7 +387,7 @@ export async function assignAndSyncEnquiry(enquiryId: number, staffId: number) {
     name: enquiry.name,
     email: enquiry.email,
     gender: enquiry.gender,
-    enquiryType: enquiry.enquiry_type,
+    ...readEnquiryClassification(enquiry.enquiry_type, enquiry.customer_type),
     sourceLabel: enquiry.source_label,
     submittedAt: new Date(enquiry.submitted_at),
   }, staff, options);
@@ -448,8 +452,8 @@ export const submitEnquiry = async (body: EnquirySubmission) => {
     const [enquiryResult] = await connection.execute(
       `INSERT INTO enquiries
         (public_id, prospect_id, consent_id, source_id, source_label, name, email,
-         gender, enquiry_type, idempotency_key, submitted_at)
-       SELECT ?, ?, ?, source.id, source.label, ?, ?, ?, ?, ?, ?
+         gender, enquiry_type, customer_type, idempotency_key, submitted_at)
+       SELECT ?, ?, ?, source.id, source.label, ?, ?, ?, ?, ?, ?, ?
        FROM enquiry_sources AS source
        WHERE source.id = ? AND source.active = TRUE`,
       [
@@ -460,6 +464,7 @@ export const submitEnquiry = async (body: EnquirySubmission) => {
         email,
         body.gender,
         body.enquiryType,
+        body.customerType ?? null,
         body.idempotencyKey,
         submittedAt,
         body.sourceId,

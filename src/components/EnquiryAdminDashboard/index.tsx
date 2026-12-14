@@ -19,6 +19,7 @@ interface Lead {
   email: string;
   gender: string;
   enquiryType: string;
+  customerType: string;
   source: string;
   submittedAt: string;
   canAssignStaff: boolean;
@@ -521,14 +522,15 @@ export default function EnquiryAdminDashboard() {
                   <th className="px-4 py-3 font-medium">Prospect</th>
                   <th className="px-4 py-3 font-medium">Contact</th>
                   <th className="px-4 py-3 font-medium">Gender</th>
-                  <th className="px-4 py-3 font-medium">Type</th>
+                  <th className="px-4 py-3 font-medium">Enquiry type</th>
+                  <th className="px-4 py-3 font-medium">Customer type</th>
                   <th className="px-4 py-3 font-medium">Source</th>
                   <th className="px-4 py-3 font-medium">Follow-up staff</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/10">
                 {loading && !data ? (
-                  <tr><td colSpan={7} className="px-4 py-12 text-center text-[#8A8A8A]">Loading enquiries...</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-12 text-center text-[#8A8A8A]">Loading enquiries...</td></tr>
                 ) : data?.leads.length ? (
                   data.leads.map((lead) => (
                     <tr key={lead.id} className="hover:bg-white/[0.025]">
@@ -536,7 +538,8 @@ export default function EnquiryAdminDashboard() {
                       <td className="px-4 py-4"><p className="font-medium">{lead.name}</p><p className="mt-1 text-xs text-[#8A8A8A]">{lead.email}</p></td>
                       <td className="whitespace-nowrap px-4 py-4">{formatPhone(lead.phone)}</td>
                       <td className="whitespace-nowrap px-4 py-4 text-[#B6B6B6]">{formatLabel(lead.gender)}</td>
-                      <td className="whitespace-nowrap px-4 py-4 text-[#B6B6B6]">{formatLabel(lead.enquiryType)}</td>
+                      <td className="whitespace-nowrap px-4 py-4 text-[#B6B6B6]">{lead.enquiryType || "—"}</td>
+                      <td className="whitespace-nowrap px-4 py-4 text-[#B6B6B6]">{lead.customerType || "—"}</td>
                       <td className="whitespace-nowrap px-4 py-4 text-[#B6B6B6]">{lead.source}</td>
                       <td className="min-w-48 px-4 py-4 text-[#B6B6B6]">
                         {lead.canAssignStaff ? (
@@ -568,7 +571,7 @@ export default function EnquiryAdminDashboard() {
                     </tr>
                   ))
                 ) : (
-                  <tr><td colSpan={7} className="px-4 py-12 text-center text-[#8A8A8A]">No enquiries found.</td></tr>
+                  <tr><td colSpan={8} className="px-4 py-12 text-center text-[#8A8A8A]">No enquiries found.</td></tr>
                 )}
               </tbody>
             </table>

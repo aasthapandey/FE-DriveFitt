@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { ENQUIRY_CUSTOMER_TYPES, EnquiryGender, EnquirySource, EnquiryType } from "@/types/enquiry";
+import { ENQUIRY_CUSTOMER_TYPES, ENQUIRY_TYPES, type EnquiryCustomerType, type EnquiryGender, type EnquirySource, type EnquiryType } from "@/types/enquiry";
 
 type Step = "phone" | "otp" | "details" | "success";
 
@@ -33,6 +33,7 @@ export default function EnquiryForm() {
   const [email, setEmail] = useState("");
   const [gender, setGender] = useState<EnquiryGender | "">("");
   const [enquiryType, setEnquiryType] = useState<EnquiryType | "">("");
+  const [customerType, setCustomerType] = useState<EnquiryCustomerType | "">("");
   const [sourceId, setSourceId] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -175,6 +176,7 @@ export default function EnquiryForm() {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setError("Enter a valid email address.");
     if (!gender) return setError("Select your gender.");
     if (!enquiryType) return setError("Select an enquiry type.");
+    if (!customerType) return setError("Select a customer type.");
     if (!sourceId) return setError("Select how you heard about Drive FITT.");
 
     setIsLoading(true);
@@ -188,6 +190,7 @@ export default function EnquiryForm() {
           email: email.trim(),
           gender,
           enquiryType,
+          customerType,
           sourceId: Number(sourceId),
           verificationToken,
           idempotencyKey,
@@ -342,12 +345,21 @@ export default function EnquiryForm() {
                   </div>
                 </fieldset>
 
-                <div>
-                  <label htmlFor="enquiry-type" className="mb-1.5 block text-sm text-[#8A8A8A]">Enquiry type</label>
-                  <select id="enquiry-type" value={enquiryType} onChange={(event) => setEnquiryType(event.target.value as EnquiryType | "")} className={inputClass}>
-                    <option value="">Select an enquiry type</option>
-                    {ENQUIRY_CUSTOMER_TYPES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-                  </select>
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                  <div>
+                    <label htmlFor="enquiry-type" className="mb-1.5 block text-sm text-[#8A8A8A]">Enquiry type</label>
+                    <select id="enquiry-type" value={enquiryType} onChange={(event) => setEnquiryType(event.target.value as EnquiryType | "")} className={inputClass}>
+                      <option value="">Select an enquiry type</option>
+                      {ENQUIRY_TYPES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="enquiry-customer-type" className="mb-1.5 block text-sm text-[#8A8A8A]">Customer type</label>
+                    <select id="enquiry-customer-type" value={customerType} onChange={(event) => setCustomerType(event.target.value as EnquiryCustomerType | "")} className={inputClass}>
+                      <option value="">Select a customer type</option>
+                      {ENQUIRY_CUSTOMER_TYPES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </div>
                 </div>
 
                 <div>

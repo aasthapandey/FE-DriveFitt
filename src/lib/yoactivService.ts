@@ -1,4 +1,4 @@
-import { ENQUIRY_CUSTOMER_TYPES, type EnquiryStaffOption, type EnquiryType } from "@/types/enquiry";
+import type { EnquiryStaffOption, readEnquiryClassification } from "@/types/enquiry";
 
 const YOACTIV_BASE_URL = "https://api.yoactiv.com";
 const DEFAULT_SERVICE_ID = 44354;
@@ -15,13 +15,12 @@ export interface YoactivMemberProfile {
   gender?: string;
 }
 
-export interface YoactivEnquiryInput {
+interface YoactivEnquiryInput extends ReturnType<typeof readEnquiryClassification> {
   publicId: string;
   phone: string;
   name: string;
   email: string;
   gender: "male" | "female" | "prefer_not_to_say";
-  enquiryType: EnquiryType;
   sourceLabel: string;
   submittedAt: Date;
 }
@@ -236,22 +235,21 @@ export const buildYoactivEnquiryPayload = (
   const config = getConfig();
   const findOption = (list: { id: number; name: string }[], name: string) =>
     list.find((option) => option.name.toLowerCase() === name.toLowerCase());
-  const customerType = ENQUIRY_CUSTOMER_TYPES.find((type) => type.value === input.enquiryType);
-  const requestedType = customerType?.label ?? (input.enquiryType === "walk_in" ? "Walk-in" : "Appointment");
+  const requestedType = input.enquiryType?.label ?? input.customerType?.label;
   const sourceLabel = input.sourceLabel.toLowerCase() === "walk-by" ? "Walk-in" : input.sourceLabel;
   const leadSource = findOption(options.leadSources, sourceLabel)
     ?? findOption(options.leadSources, "Others")
     ?? options.leadSources.find((source) => source.id === config.leadSourceId);
-  const enquiryType = input.enquiryType === "appointment"
+  const enquiryType = input.enquiryType?.value === "appointment"
     ? findOption(options.enquiryTypes, "Website") ?? options.enquiryTypes.find((type) => type.id === config.enquiryTypeId)
     : findOption(options.enquiryTypes, "Walk-in");
-  const customer = customerType ? findOption(options.customerTypes, customerType.label)
+  const customer = input.customerType ? findOption(options.customerTypes, input.customerType.label)
     : options.customerTypes.find((type) => type.id === config.customerTypeId);
   if (!leadSource || !enquiryType || !customer) throw new Error("YOACTIV_ENQUIRY_MAPPING_UNAVAILABLE");
 
   const message = [
     "Drive FITT website enquiry",
-    `Requested type: ${requestedType}`,
+    ...(requestedType ? [`Requested type: ${requestedType}`] : []),
     `Local source: ${input.sourceLabel}`,
     `Local reference: ${input.publicId}`,
   ].join("\n");
