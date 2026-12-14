@@ -8,6 +8,7 @@ import {
 } from "@/types/auth";
 import { executeQuery } from "@/lib/database";
 import { jwtService } from "@/lib/jwtService";
+import { userService } from "@/lib/userService";
 
 export async function POST(request: NextRequest) {
   try {
@@ -165,6 +166,7 @@ export async function POST(request: NextRequest) {
         user_id: user.id,
         phone: user.phone,
       });
+      await userService.updateLastLogin(user.id);
 
       return NextResponse.json<AuthResponse>(
         {

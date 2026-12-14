@@ -1,4 +1,4 @@
-import { executeQuery } from "./database";
+import { executeQuery, getConnection } from "./database";
 import { User } from "@/types/auth";
 
 class UserService {
@@ -156,13 +156,22 @@ class UserService {
   }
 
   async updateLastLogin(userId: number): Promise<void> {
-    const query = `
-      UPDATE users 
-      SET last_login_at = NOW() 
-      WHERE id = ?
-    `;
-
-    await executeQuery(query, [userId]);
+    try {
+      const pool = await getConnection();
+      await pool.execute(
+        `UPDATE users
+         SET first_login_at = COALESCE(first_login_at, CURRENT_TIMESTAMP),
+             last_login_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [userId],
+      ).catch((error: { code?: string }) => {
+        if (error.code !== "ER_BAD_FIELD_ERROR") throw error;
+        // Keep recording the latest sign-in until the schema migration is applied.
+        return pool.execute("UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?", [userId]);
+      });
+    } catch (error) {
+      console.error("Unable to record website sign-in", { code: (error as { code?: string })?.code });
+    }
   }
 
   async storeUserSession(

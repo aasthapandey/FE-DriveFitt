@@ -2,6 +2,7 @@ const tabs = [
   { href: "/admin/enquiries", label: "Enquiry leads" },
   { href: "/admin/contact-submissions", label: "Contact submissions" },
   { href: "/admin/lead-generation", label: "Lead generation" },
+  { href: "/admin/users", label: "Users" },
   { href: "/admin/trial-buyers", label: "Trial buyers" },
   { href: "/admin/events", label: "Events" },
 ] as const;

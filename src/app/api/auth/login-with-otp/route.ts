@@ -62,9 +62,8 @@ export async function POST(request: NextRequest) {
 
     // User is active by default (no status check needed)
 
-    // Update phone verification and last login
+    // Update phone verification
     await userService.updatePhoneVerification(user.id);
-    await userService.updateLastLogin(user.id);
 
     // Generate JWT token
     const token = jwtService.generateToken({
@@ -76,6 +75,7 @@ export async function POST(request: NextRequest) {
     const tokenHash = jwtService.hashToken(token);
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
     await userService.storeUserSession(user.id, tokenHash, expiresAt);
+    await userService.updateLastLogin(user.id);
 
     return NextResponse.json<AuthResponse>(
       {
